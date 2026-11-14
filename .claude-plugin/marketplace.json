@@ -2,7 +2,7 @@
   "name": "adassay",
   "description": "An ad blocker for AI agents: the adassay skill, tracking this repository.",
   "owner": {
-    "name": "Alexey Belaytzev"
+    "name": "Aleksei Beliaitsev"
   },
   "plugins": [
     {
