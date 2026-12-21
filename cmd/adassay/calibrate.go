@@ -8,7 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -304,9 +304,20 @@ func better(a, b metrics) bool {
 	return a.noise < b.noise
 }
 
+func compare(a, b metrics) int {
+	switch {
+	case better(a, b):
+		return -1
+	case better(b, a):
+		return 1
+	default:
+		return 0
+	}
+}
+
 func safest(ms []metrics) metrics {
 	sorted := append([]metrics(nil), ms...)
-	sort.SliceStable(sorted, func(i, j int) bool { return better(sorted[i], sorted[j]) })
+	slices.SortStableFunc(sorted, compare)
 	return sorted[0]
 }
 
@@ -381,7 +392,7 @@ func report(w io.Writer, ev evaluation, l2 config.L2) error {
 
 func topBy(ms []metrics, n int) []metrics {
 	sorted := append([]metrics(nil), ms...)
-	sort.SliceStable(sorted, func(i, j int) bool { return better(sorted[i], sorted[j]) })
+	slices.SortStableFunc(sorted, compare)
 	if len(sorted) > n {
 		sorted = sorted[:n]
 	}

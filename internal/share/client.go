@@ -96,7 +96,7 @@ func (c *Client) Lookup(hash []byte) (core.BucketEntry, bool) {
 		c.failed("share: lookup failed", "prefix", prefix, "err", err)
 		return core.BucketEntry{}, false
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		c.failed("share: lookup refused", "prefix", prefix, "status", resp.StatusCode)
 		return core.BucketEntry{}, false

@@ -38,7 +38,7 @@ func refute(b binder, hash string, normVersion int, column, value string) error 
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return fmt.Errorf("server: refute: %w", err)
 		}
 		ids = append(ids, id)
@@ -46,7 +46,7 @@ func refute(b binder, hash string, normVersion int, column, value string) error 
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("server: refute: %w", err)
 	}
-	rows.Close()
+	_ = rows.Close()
 	if len(ids) == 0 {
 		return nil
 	}

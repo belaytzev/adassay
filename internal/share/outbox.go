@@ -190,7 +190,7 @@ func (c *Client) post(path string, id Identity, body, out any) error {
 	if err != nil {
 		return fmt.Errorf("share: %s: %w", path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("share: %s: %s", path, resp.Status)
 	}

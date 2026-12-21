@@ -112,7 +112,7 @@ func seed(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 
 	client := share.New("")
 	if client == nil {

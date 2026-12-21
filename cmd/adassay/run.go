@@ -84,7 +84,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		defer s.Close()
+		defer func() { _ = s.Close() }()
 		if res.Domain != "" {
 			if err := s.Visit(res.Domain, len(res.Hidden)); err != nil {
 				return err

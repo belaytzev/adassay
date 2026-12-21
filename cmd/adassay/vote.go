@@ -57,7 +57,7 @@ func vote(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	defer local.Close()
+	defer func() { _ = local.Close() }()
 
 	if err := local.ClearPending(hashes); err != nil {
 		return err
@@ -113,7 +113,7 @@ func targets(arg, cfgPath, dbPath string, client *share.Client) ([]string, error
 	if err != nil {
 		return nil, err
 	}
-	defer s.Close()
+	defer func() { _ = s.Close() }()
 
 	res, err = (&pipeline.Pipeline{Cfg: cfg, Cache: s, Shared: client, Judge: judge.New(cfg.Judge)}).Run(res)
 	if err != nil {

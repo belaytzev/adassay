@@ -8,7 +8,7 @@
   [![Release](https://img.shields.io/github/v/release/belaytzev/adassay?label=release)](https://github.com/belaytzev/adassay/releases/latest)
   [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
   [![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux-lightgrey.svg)](https://github.com/belaytzev/adassay/releases/latest)
-  [![Go](https://img.shields.io/badge/go-1.25+-00ADD8.svg)](https://go.dev/)
+  [![Go](https://img.shields.io/badge/go-1.26+-00ADD8.svg)](https://go.dev/)
   [![Try it](https://img.shields.io/badge/try%20it-adassay.com-black.svg)](https://adassay.com)
 
   Web pages increasingly contain text written to be quoted by AI rather than read by people:
@@ -70,7 +70,7 @@ brew install belaytzev/tap/adassay        # macOS and Linux, amd64 and arm64
 adassay https://example.com/best-laptops-2026
 ```
 
-With Go 1.25 or newer, `go install adassay.com/cmd/adassay@latest` does the same. Archives for
+With Go 1.26 or newer, `go install adassay.com/cmd/adassay@latest` does the same. Archives for
 every platform are on the [releases page](https://github.com/belaytzev/adassay/releases/latest),
 and the source builds with `go build ./cmd/adassay`.
 

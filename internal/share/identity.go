@@ -56,7 +56,7 @@ func Register(baseURL string, hc *http.Client) (Identity, error) {
 	if err != nil {
 		return Identity{}, fmt.Errorf("share: register: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return Identity{}, fmt.Errorf("share: register: %s", resp.Status)
 	}
