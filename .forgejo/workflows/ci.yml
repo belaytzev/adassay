@@ -7,7 +7,7 @@ on:
 
 jobs:
   check:
-    # The repo is public: code from a fork must not run on the home runner.
+    # Code from a fork must not run on the home runner.
     if: forgejo.event_name == 'push' || forgejo.event.pull_request.head.repo.full_name == forgejo.repository
     runs-on: lab-dind
     container:
