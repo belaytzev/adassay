@@ -2,6 +2,7 @@ package server
 
 import (
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -34,13 +35,13 @@ func TestRebindNumbersPlaceholders(t *testing.T) {
 
 func TestPostgresSchemaHasNoSqliteTypes(t *testing.T) {
 	s := postgresDialect.schema()
-	if contains(s, "BLOB") {
+	if strings.Contains(s, "BLOB") {
 		t.Error("schema still declares BLOB: Postgres needs BYTEA")
 	}
-	if !contains(s, "BYTEA") {
+	if !strings.Contains(s, "BYTEA") {
 		t.Error("schema lost the secret column type")
 	}
-	if contains(sqliteDialect.schema(), "BYTEA") {
+	if strings.Contains(sqliteDialect.schema(), "BYTEA") {
 		t.Error("sqlite schema must keep BLOB")
 	}
 }
@@ -50,27 +51,18 @@ func TestQuorumClampIsScalarInBothDialects(t *testing.T) {
 		t.Fatal("the clamp must differ: MAX/MIN are scalar in sqlite and aggregates in Postgres, " +
 			"so Postgres needs GREATEST/LEAST or the quorum silently collapses")
 	}
-	if !contains(postgresDialect.clampSum, "GREATEST") || !contains(postgresDialect.clampSum, "LEAST") {
+	if !strings.Contains(postgresDialect.clampSum, "GREATEST") || !strings.Contains(postgresDialect.clampSum, "LEAST") {
 		t.Error("Postgres clamp must use GREATEST/LEAST")
 	}
-}
-
-func contains(haystack, needle string) bool {
-	for i := 0; i+len(needle) <= len(haystack); i++ {
-		if haystack[i:i+len(needle)] == needle {
-			return true
-		}
-	}
-	return false
 }
 
 func TestDSNPasswordIsNotLogged(t *testing.T) {
 	const dsn = "postgresql://adassay:hunter2@adassay-db-rw.adassay:5432/adassay"
 	got := redactDSN(dsn)
-	if contains(got, "hunter2") {
+	if strings.Contains(got, "hunter2") {
 		t.Errorf("redactDSN(%q) = %q: the password reached the log", dsn, got)
 	}
-	if !contains(got, "adassay-db-rw.adassay:5432") {
+	if !strings.Contains(got, "adassay-db-rw.adassay:5432") {
 		t.Errorf("redactDSN dropped the host: %q", got)
 	}
 	if p := "/data/adassay-server.db"; redactDSN(p) != p {
@@ -87,7 +79,7 @@ func TestNoBooleanSumInQueries(t *testing.T) {
 		}
 		text := string(b)
 		for _, bad := range []string{">= ?), 0)", "> ?), 0)", "= ?), 0)"} {
-			if contains(text, bad) {
+			if strings.Contains(text, bad) {
 				t.Errorf("%s sums a comparison directly. sqlite yields 0/1 and accepts it, "+
 					"Postgres yields boolean and SUM(boolean) does not exist — "+
 					"wrap it in CASE WHEN … THEN 1 ELSE 0 END", name)

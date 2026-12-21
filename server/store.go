@@ -65,11 +65,11 @@ func openStore(dsn string) (*Store, error) {
 		return nil, fmt.Errorf("server: open %s: %w", d.name, err)
 	}
 	if err := db.Ping(); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, fmt.Errorf("server: connect %s: %w", d.name, err)
 	}
 	if _, err := db.Exec(d.schema()); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, fmt.Errorf("server: schema: %w", err)
 	}
 
@@ -77,48 +77,48 @@ func openStore(dsn string) (*Store, error) {
 
 	var hasRank int
 	if err := st.conn().QueryRow(d.hasColumn("confirmations", "source_rank")).Scan(&hasRank); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, fmt.Errorf("server: inspect confirmations: %w", err)
 	}
 	if hasRank == 0 {
 		if err := migrateSourceRank(db, d); err != nil {
-			db.Close()
+			_ = db.Close()
 			return nil, fmt.Errorf("server: migrate source_rank: %w", err)
 		}
 	}
 
 	var hasPublished int
 	if err := st.conn().QueryRow(d.hasColumn("verdicts", "published")).Scan(&hasPublished); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, fmt.Errorf("server: inspect verdicts: %w", err)
 	}
 	if hasPublished == 0 {
 		if err := migratePublished(db); err != nil {
-			db.Close()
+			_ = db.Close()
 			return nil, fmt.Errorf("server: migrate published: %w", err)
 		}
 	}
 
 	var hasSeeder int
 	if err := st.conn().QueryRow(d.hasColumn("installs", "seeder")).Scan(&hasSeeder); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, fmt.Errorf("server: inspect installs: %w", err)
 	}
 	if hasSeeder == 0 {
 		if _, err := db.Exec(`ALTER TABLE installs ADD COLUMN seeder INTEGER NOT NULL DEFAULT 0`); err != nil {
-			db.Close()
+			_ = db.Close()
 			return nil, fmt.Errorf("server: migrate seeder: %w", err)
 		}
 	}
 
 	var hasRefuted int
 	if err := st.conn().QueryRow(d.hasColumn("confirmations", "refuted")).Scan(&hasRefuted); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, fmt.Errorf("server: inspect confirmations: %w", err)
 	}
 	if hasRefuted == 0 {
 		if _, err := db.Exec(`ALTER TABLE confirmations ADD COLUMN refuted INTEGER NOT NULL DEFAULT 0`); err != nil {
-			db.Close()
+			_ = db.Close()
 			return nil, fmt.Errorf("server: migrate refuted: %w", err)
 		}
 	}
@@ -134,7 +134,7 @@ func migrateSourceRank(db *sql.DB, d dialect) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	if _, err := tx.Exec(`ALTER TABLE confirmations ADD COLUMN source_rank INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
@@ -155,7 +155,7 @@ func migratePublished(db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	if _, err := tx.Exec(`ALTER TABLE verdicts ADD COLUMN published INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
@@ -206,7 +206,7 @@ func (s *Store) Bucket(prefix string, normVersion int) ([]core.BucketEntry, erro
 	if err != nil {
 		return nil, fmt.Errorf("server: bucket: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var entries []core.BucketEntry
 	for rows.Next() {
@@ -305,7 +305,7 @@ func (s *Store) submit(e core.SubmitEntry, normVersion int, clientID string, see
 	if err != nil {
 		return false, 0, fmt.Errorf("server: submit: %w", err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 
 	btx := s.tx(tx)
 	row := core.BucketEntry{Hash: e.Hash, Verdict: e.Verdict, Reasons: e.Reasons, Source: e.Source}

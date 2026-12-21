@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -99,20 +98,6 @@ func handleVote(w http.ResponseWriter, r *http.Request, st *Store) {
 	}
 	slog.Info("vote", "votes", votes)
 	writeJSON(w, http.StatusOK, core.VoteResponse{Hash: req.Hash, Votes: votes})
-}
-
-func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		writeError(w, http.StatusBadRequest, "body must be a JSON object with known fields only")
-		return false
-	}
-	if dec.More() {
-		writeError(w, http.StatusBadRequest, "body must hold a single JSON object")
-		return false
-	}
-	return true
 }
 
 func checkEnvelope(w http.ResponseWriter, normVersion int, clientID string) bool {

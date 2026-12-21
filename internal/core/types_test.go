@@ -80,7 +80,7 @@ func TestVerdictSerializesAsString(t *testing.T) {
 func TestUnknownVerdictIsAnError(t *testing.T) {
 	cases := []string{`"sponsored"`, `""`, `2`, `null`, `"KEEP"`}
 	for _, c := range cases {
-		var v Verdict = Drop
+		v := Drop
 		if err := json.Unmarshal([]byte(c), &v); err == nil {
 			t.Errorf("unmarshal %s: got no error, verdict %v", c, v)
 		}

@@ -60,7 +60,7 @@ func get(client *http.Client, pageURL string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("adassay: fetch: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		if blocked(resp) {
 			return nil, fmt.Errorf("adassay: fetch %s: %s: %w", pageURL, resp.Status, ErrBlocked)

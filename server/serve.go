@@ -39,7 +39,7 @@ func Serve(addr, metricsAddr, dbPath, trustedProxies string) error {
 	if err != nil {
 		return err
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 
 	if err := st.markSeeders(strings.Split(os.Getenv(EnvSeeders), ",")); err != nil {
 		return err

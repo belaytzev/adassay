@@ -65,7 +65,7 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("store: open %s: %w", path, err)
 	}
 	if err := migrate(db); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, err
 	}
 	return &Store{db: db}, nil
@@ -204,7 +204,7 @@ func (s *Store) Pending() ([]core.SubmitEntry, time.Time, error) {
 	if err != nil {
 		return nil, time.Time{}, fmt.Errorf("store: pending: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var entries []core.SubmitEntry
 	var oldest time.Time
@@ -234,7 +234,7 @@ func (s *Store) ClearPending(hashes []string) error {
 	if err != nil {
 		return fmt.Errorf("store: clear outbox: %w", err)
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	for _, h := range hashes {
 		if _, err := tx.Exec(`DELETE FROM outbox WHERE hash = ? AND norm_version = ?`, h, core.NormVersion); err != nil {
 			return fmt.Errorf("store: clear outbox: %w", err)

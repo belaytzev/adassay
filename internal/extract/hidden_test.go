@@ -229,7 +229,7 @@ func TestInvisibleTypographyIgnored(t *testing.T) {
 }
 
 func TestJoinersAreTypographyNotPayload(t *testing.T) {
-	persian := strings.Repeat("می‌روم ", 6)
+	persian := strings.Repeat("می\u200cروم ", 6)
 	family := strings.Repeat("👨‍👩‍👧‍👦 ", 2)
 	src := "<p>" + persian + family + "</p>"
 	found, err := Hidden(strings.NewReader(src), testL1(t))
@@ -244,13 +244,13 @@ func TestJoinersAreTypographyNotPayload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(res.Text, "می‌روم") || !strings.Contains(res.Text, "👨‍👩‍👧‍👦") {
+	if !strings.Contains(res.Text, "می\u200cروم") || !strings.Contains(res.Text, "👨‍👩‍👧‍👦") {
 		t.Fatalf("joiners stripped from the document: %q", res.Text)
 	}
 }
 
 func TestZeroWidthRunReported(t *testing.T) {
-	found, err := Hidden(strings.NewReader("<p>Обзор моделей​​​​​​​​ кофеварок.</p>"), testL1(t))
+	found, err := Hidden(strings.NewReader("<p>Обзор моделей\u200b\u200b\u200b\u200b\u200b\u200b\u200b\u200b кофеварок.</p>"), testL1(t))
 	if err != nil {
 		t.Fatal(err)
 	}

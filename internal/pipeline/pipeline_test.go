@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 
@@ -151,7 +152,7 @@ func TestDomainNeverDropsAlone(t *testing.T) {
 	if seg.Score > 1 {
 		t.Errorf("score = %v, want it clamped to 1", seg.Score)
 	}
-	if !contains(seg.Reasons, ReasonDomain) {
+	if !slices.Contains(seg.Reasons, ReasonDomain) {
 		t.Errorf("reasons = %v, want %q among them", seg.Reasons, ReasonDomain)
 	}
 	if len(cache.upserts) != 0 {
@@ -181,7 +182,7 @@ func TestTrustedDomainLeavesScoreAlone(t *testing.T) {
 	if got := res.Segments[0].Verdict; got != core.Keep {
 		t.Errorf("verdict = %v, want keep", got)
 	}
-	if contains(res.Segments[0].Reasons, ReasonDomain) {
+	if slices.Contains(res.Segments[0].Reasons, ReasonDomain) {
 		t.Errorf("a domain with nothing against it must add no reason: %v", res.Segments[0].Reasons)
 	}
 }
@@ -275,15 +276,6 @@ func TestNoCacheRunsRulesOnly(t *testing.T) {
 }
 
 func quiet() *slog.Logger { return slog.New(slog.DiscardHandler) }
-
-func contains(list []string, want string) bool {
-	for _, s := range list {
-		if s == want {
-			return true
-		}
-	}
-	return false
-}
 
 type fakeShared struct {
 	entries map[string]core.BucketEntry

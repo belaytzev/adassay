@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"slices"
 	"testing"
 
 	"adassay.com/internal/core"
@@ -43,7 +44,7 @@ func TestJudgeDecidesGreyZone(t *testing.T) {
 	if got := res.Segments[0].Verdict; got != core.Drop {
 		t.Errorf("verdict = %v, want drop from the judge", got)
 	}
-	if !contains(res.Segments[0].Reasons, judge.Reason) {
+	if !slices.Contains(res.Segments[0].Reasons, judge.Reason) {
 		t.Errorf("reasons = %v, want %q among them", res.Segments[0].Reasons, judge.Reason)
 	}
 	if len(j.seen) != 1 || j.seen[0] != "s1" {
@@ -75,7 +76,7 @@ func TestJudgeSilenceLeavesFlag(t *testing.T) {
 			if got := res.Segments[0].Verdict; got != core.Flag {
 				t.Errorf("verdict = %v, want flag", got)
 			}
-			if contains(res.Segments[0].Reasons, judge.Reason) {
+			if slices.Contains(res.Segments[0].Reasons, judge.Reason) {
 				t.Errorf("reasons = %v, must not claim a judge verdict", res.Segments[0].Reasons)
 			}
 			if len(cache.upserts) != 0 {

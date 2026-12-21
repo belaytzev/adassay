@@ -38,7 +38,7 @@ func serve(cfgPath, dbPath string) error {
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 
 	s := &server{cfg: cfg, db: db, judge: judge.New(cfg.Judge)}
 	return newServer(s).Run(context.Background(), &mcp.StdioTransport{})
