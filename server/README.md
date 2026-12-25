@@ -60,3 +60,8 @@ wrote while both were up, and it has just been repaired.
 
 The same shape applies to the next column: write the backfill so it can be run
 again by hand, and say so here.
+
+`installs.refuted` needs no backfill. Databases created by v0.2 or earlier
+still have the column, but the server neither reads nor writes it: it counts
+the marks in `confirmations.refuted` that are younger than 90 days. An old
+replica sets the same marks, so a rolling update loses nothing.

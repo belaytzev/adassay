@@ -526,11 +526,36 @@ every write. Only a hash of the secret is stored, so a leaked database cannot fo
 
 **Quorum counts weight, not heads.** A verdict is not served until enough independent installs
 agree. A fresh install carries zero weight for its first day, an established one carries 1,
-confirmed contributions raise it to at most 4, refuted ones sink it back. Registering in bulk
+confirmed contributions raise it to at most 4, refuted ones sink it back. A contribution is
+refuted when the verdict it backed is overturned. A submit that the server rejects because a
+higher-ranked source already holds a quorum is saved and costs nothing. A refutation takes 2 off
+the weight until the refuted contribution is 90 days old, so an install that stops losing gets
+its weight back. Seeder installs are never refuted. Registering in bulk
 buys patience, not influence. The same weighted sum decides both questions — whether a write is
 accepted and whether a verdict is served — so nothing can be accepted and then not served, or
 the reverse. Seeded verdicts are the one exception, and they carry their own flag rather than
 a forged count; see below.
+
+**Resetting or removing an install.** Run the SQL against the server's database, sqlite or
+Postgres. It takes effect at once and needs no restart. To lift the penalty of an install before
+it expires:
+
+```sql
+UPDATE confirmations SET refuted = 0 WHERE client_id = '<install id>' AND refuted = 1;
+```
+
+To delete an install with everything it confirmed:
+
+```sql
+BEGIN;
+DELETE FROM confirmations WHERE client_id = '<install id>';
+DELETE FROM installs WHERE client_id = '<install id>';
+COMMIT;
+```
+
+There is no undo, so back up the database first. The host behind the id gets 401 on its next
+write until it registers again. Verdicts the install backed stay in the database, but the ones
+left below quorum are no longer served. A verdict that a seeder published stays served.
 
 **Write limits.** One verdict per second per address, burst 256, charged per record rather
 than per request. When the table of tracked addresses fills and nothing can be pruned, new

@@ -374,7 +374,7 @@ func TestChangingTheVerdictDropsPublication(t *testing.T) {
 
 	// Take that weight away. What is left is the seeder's vouch, and it was for
 	// the verdict this one replaced.
-	if _, err := st.conn().Exec(`UPDATE installs SET refuted = 1 WHERE client_id = ?`, challenger); err != nil {
+	if _, err := st.conn().Exec(`UPDATE confirmations SET refuted = 1 WHERE client_id = ?`, challenger); err != nil {
 		t.Fatalf("refuted: %v", err)
 	}
 	if published(t, st, hash) {

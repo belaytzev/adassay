@@ -2,7 +2,6 @@ package server
 
 import (
 	"fmt"
-	"strings"
 	"time"
 )
 
@@ -21,57 +20,36 @@ CREATE TABLE IF NOT EXISTS confirmations (
 );
 `
 
-// Marks the confirmations selected by one column and charges each install
-// once: a row already marked is skipped, so flipping back and forth cannot
-// refute the same backing twice. The UPDATE locks the rows it marks, which
-// keeps two concurrent overturns from charging the same install on postgres.
-func refute(b binder, hash string, normVersion int, column, value string) error {
-	rows, err := b.Query(
+// The mark is a flag on the confirmation, so flipping back and forth cannot
+// charge an install twice for one hash.
+func refute(ex execer, hash string, normVersion int, verdict string) error {
+	if _, err := ex.Exec(
 		`UPDATE confirmations SET refuted = 1
-		 WHERE hash = ? AND norm_version = ? AND refuted = 0 AND `+column+` = ?
-		 RETURNING client_id`,
-		hash, normVersion, value)
-	if err != nil {
-		return fmt.Errorf("server: refute: %w", err)
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			_ = rows.Close()
-			return fmt.Errorf("server: refute: %w", err)
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("server: refute: %w", err)
-	}
-	_ = rows.Close()
-	if len(ids) == 0 {
-		return nil
-	}
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		args[i] = id
-	}
-	if _, err := b.Exec(
-		`UPDATE installs SET refuted = refuted + 1 WHERE client_id IN (`+strings.Repeat("?,", len(ids)-1)+`?)`,
-		args...); err != nil {
+		 WHERE hash = ? AND norm_version = ? AND verdict = ? AND refuted = 0
+		   AND client_id NOT IN (SELECT client_id FROM installs WHERE seeder = 1)`,
+		hash, normVersion, verdict); err != nil {
 		return fmt.Errorf("server: refute: %w", err)
 	}
 	return nil
 }
 
+func refutedCutoff() int64 { return time.Now().Add(-refutedTTL).Unix() }
+
+// A live refutation keeps its date, or resubmitting would restart the 90 days.
+// An expired one is cleared, or the new date would bring it back.
 func confirm(ex execer, hash string, normVersion int, clientID, verdict, source string) error {
+	cutoff := refutedCutoff()
 	_, err := ex.Exec(
 		`INSERT INTO confirmations (hash, norm_version, client_id, verdict, source_rank, created)
 		 VALUES (?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (hash, norm_version, client_id) DO UPDATE SET
 		     verdict = excluded.verdict,
 		     source_rank = excluded.source_rank,
-		     created = excluded.created
+		     created = CASE WHEN confirmations.refuted = 1 AND confirmations.created > ?
+		                    THEN confirmations.created ELSE excluded.created END,
+		     refuted = CASE WHEN confirmations.created > ? THEN confirmations.refuted ELSE 0 END
 		 WHERE excluded.source_rank >= confirmations.source_rank`,
-		hash, normVersion, clientID, verdict, sourceRank(source), time.Now().Unix())
+		hash, normVersion, clientID, verdict, sourceRank(source), time.Now().Unix(), cutoff, cutoff)
 	if err != nil {
 		return fmt.Errorf("server: quarantine: %w", err)
 	}
@@ -84,7 +62,8 @@ func confirm(ex execer, hash string, normVersion int, clientID, verdict, source 
 // on backing that was refused — is the defect that keeps coming back.
 //
 // Correlated on `v`, so the caller selects FROM verdicts v. Its placeholders
-// are the two clamp bounds and the age cutoff, in that order.
+// are the two clamp bounds, the refutation cutoff and the age cutoff, in that
+// order.
 func backersOf(clamp string) string {
 	return `(SELECT COALESCE(SUM(` + clamp + `), 0)
 	         FROM confirmations c JOIN installs i ON i.client_id = c.client_id
@@ -101,7 +80,7 @@ func backers(ex queryer, clamp, hash string, normVersion int, verdict string) (i
 		`SELECT COALESCE(SUM(`+clamp+`), 0)
 		 FROM confirmations c JOIN installs i ON i.client_id = c.client_id
 		 WHERE c.hash = ? AND c.norm_version = ? AND c.verdict = ? AND i.created <= ?`,
-		installMaxWeit, refutedPenalty, hash, normVersion, verdict, cutoff).Scan(&n)
+		installMaxWeit, refutedPenalty, refutedCutoff(), hash, normVersion, verdict, cutoff).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("server: quarantine: %w", err)
 	}

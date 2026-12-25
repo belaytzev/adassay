@@ -12,16 +12,21 @@ type dialect struct {
 	clampSum string
 }
 
+// Correlated on `i`. The cast keeps the clamp an integer on Postgres, where
+// COUNT is a bigint and a SUM over bigints turns numeric.
+const refutedCount = `(SELECT CAST(COUNT(*) AS INTEGER) FROM confirmations r
+	WHERE r.client_id = i.client_id AND r.refuted = 1 AND r.created > ?)`
+
 var sqliteDialect = dialect{
 	name:     "sqlite",
 	blob:     "BLOB",
-	clampSum: "MAX(0, MIN(i.upheld, ?) + 1 - ? * i.refuted)",
+	clampSum: "MAX(0, MIN(i.upheld, ?) + 1 - ? * " + refutedCount + ")",
 }
 
 var postgresDialect = dialect{
 	name:     "postgres",
 	blob:     "BYTEA",
-	clampSum: "GREATEST(0, LEAST(i.upheld, ?) + 1 - ? * i.refuted)",
+	clampSum: "GREATEST(0, LEAST(i.upheld, ?) + 1 - ? * " + refutedCount + ")",
 }
 
 func (d dialect) rebind(query string) string {
