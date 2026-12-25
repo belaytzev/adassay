@@ -243,7 +243,8 @@ Two more deserve a note. Brand density only fires when another signal already fi
 otherwise it flagged every article that repeats a technical term, and "Kubernetes" in a
 Kubernetes tutorial looked exactly like a product being pushed. And links are read from the
 **raw** DOM, because readability prunes blocks by link density, which is a fair description
-of advertising: the markup L2 depends on was being deleted before L2 ran.
+of advertising: the markup L2 depends on was being deleted before L2 ran. Blocks with the same
+text share one link list, built from the first 64 links found under that text.
 
 **L3 — domain reputation.** How often hidden text turned up on this domain, decayed over
 time. It nudges scores; it never decides alone.

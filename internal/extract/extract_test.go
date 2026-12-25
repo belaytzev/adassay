@@ -21,7 +21,7 @@ func page(body string) []byte {
 		body + strings.Repeat(filler, 5) + `</article></body></html>`)
 }
 
-func testCfg(t *testing.T) config.L1 {
+func testCfg(t testing.TB) config.L1 {
 	t.Helper()
 	cfg, err := config.Load("")
 	if err != nil {

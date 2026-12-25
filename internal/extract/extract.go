@@ -81,6 +81,8 @@ func thin(page []byte, text string, visible int) bool {
 	return thinFactor*len([]rune(text)) < visible
 }
 
+const maxKeyLinks = 64
+
 type block struct {
 	text  string
 	links []core.Link
@@ -117,6 +119,9 @@ func rawScan(root *html.Node) (map[string][]core.Link, []block, int) {
 		}
 	}
 	rec(root)
+	for key, links := range idx {
+		idx[key] = dedupeLinks(links)
+	}
 	return idx, blocks, visible
 }
 
@@ -171,7 +176,8 @@ func index(idx map[string][]core.Link, key string, links []core.Link) {
 	if key == "" || len(links) == 0 {
 		return
 	}
-	idx[key] = dedupeLinks(append(idx[key], links...))
+	got := idx[key]
+	idx[key] = append(got, links[:min(len(links), maxKeyLinks-len(got))]...)
 }
 
 func dedupeLinks(links []core.Link) []core.Link {
@@ -258,10 +264,11 @@ func (s *segmenter) walk(n *html.Node) {
 }
 
 func (s *segmenter) resolve(key string, own []core.Link) []core.Link {
+	// Shared by every segment with this text: a copy per segment is quadratic.
 	if raw := s.raw[key]; len(raw) > 0 {
 		return raw
 	}
-	return own
+	return dedupeLinks(own)
 }
 
 func (s *segmenter) emit(text string, links []core.Link) {
@@ -280,7 +287,7 @@ func (s *segmenter) push(text string, links []core.Link) {
 	s.out = append(s.out, core.Segment{
 		ID:    fmt.Sprintf("s%d", len(s.out)+1),
 		Text:  text,
-		Links: dedupeLinks(links),
+		Links: links,
 	})
 }
 
