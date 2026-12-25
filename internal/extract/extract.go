@@ -17,7 +17,7 @@ import (
 func Extract(page []byte, pageURL string, cfg config.L1) (core.Result, error) {
 	type l1 struct {
 		findings []core.Finding
-		links    map[string][]core.Link
+		links    map[string]keyLinks
 		blocks   []block
 		visible  int
 		err      error
@@ -83,13 +83,18 @@ func thin(page []byte, text string, visible int) bool {
 
 const maxKeyLinks = 64
 
+type keyLinks struct {
+	links []core.Link
+	cut   bool
+}
+
 type block struct {
 	text  string
 	links []core.Link
 }
 
-func rawScan(root *html.Node) (map[string][]core.Link, []block, int) {
-	idx := map[string][]core.Link{}
+func rawScan(root *html.Node) (map[string]keyLinks, []block, int) {
+	idx := map[string]keyLinks{}
 	var blocks []block
 	visible := 0
 	var rec func(*html.Node)
@@ -119,8 +124,9 @@ func rawScan(root *html.Node) (map[string][]core.Link, []block, int) {
 		}
 	}
 	rec(root)
-	for key, links := range idx {
-		idx[key] = dedupeLinks(links)
+	for key, e := range idx {
+		e.links = dedupeLinks(e.links)
+		idx[key] = e
 	}
 	return idx, blocks, visible
 }
@@ -172,12 +178,15 @@ func splice(segs []core.Segment, blocks []block) []core.Segment {
 	return out
 }
 
-func index(idx map[string][]core.Link, key string, links []core.Link) {
+func index(idx map[string]keyLinks, key string, links []core.Link) {
 	if key == "" || len(links) == 0 {
 		return
 	}
-	got := idx[key]
-	idx[key] = append(got, links[:min(len(links), maxKeyLinks-len(got))]...)
+	e := idx[key]
+	keep := min(len(links), maxKeyLinks-len(e.links))
+	e.links = append(e.links, links[:keep]...)
+	e.cut = e.cut || keep < len(links)
+	idx[key] = e
 }
 
 func dedupeLinks(links []core.Link) []core.Link {
@@ -227,10 +236,10 @@ func isHeading(tag string) bool {
 type segmenter struct {
 	out     []core.Segment
 	pending string
-	raw     map[string][]core.Link
+	raw     map[string]keyLinks
 }
 
-func segment(root *html.Node, raw map[string][]core.Link) []core.Segment {
+func segment(root *html.Node, raw map[string]keyLinks) []core.Segment {
 	if root == nil {
 		return nil
 	}
@@ -264,9 +273,10 @@ func (s *segmenter) walk(n *html.Node) {
 }
 
 func (s *segmenter) resolve(key string, own []core.Link) []core.Link {
-	// Shared by every segment with this text: a copy per segment is quadratic.
-	if raw := s.raw[key]; len(raw) > 0 {
-		return raw
+	// The shared list is not copied: a copy per segment is quadratic. A cut list
+	// lacks the links of later blocks, so there a block keeps its own.
+	if e := s.raw[key]; len(e.links) > 0 && (!e.cut || len(own) == 0) {
+		return e.links
 	}
 	return dedupeLinks(own)
 }

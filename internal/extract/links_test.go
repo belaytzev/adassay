@@ -1,10 +1,13 @@
 package extract
 
 import (
+	"bytes"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
+
+	"adassay.com/internal/core"
 )
 
 func sameTextPage(n int) []byte {
@@ -62,7 +65,7 @@ func TestRawScanCapsAndDedupesLinksPerKey(t *testing.T) {
 	for _, c := range cases {
 		idx, _, _ := rawScan(parse(t, "<html><body>"+c.body+"</body></html>"))
 		var got []string
-		for _, l := range idx["Buy"] {
+		for _, l := range idx["Buy"].links {
 			got = append(got, l.Href)
 		}
 		if !slices.Equal(got, c.want) {
@@ -79,9 +82,69 @@ func TestSegmentsShareTheIndexList(t *testing.T) {
 		t.Fatalf("%d segments, want 2", len(segs))
 	}
 	for _, s := range segs {
-		if len(s.Links) != 2 || &s.Links[0] != &idx["Buy"][0] {
+		if len(s.Links) != 2 || &s.Links[0] != &idx["Buy"].links[0] {
 			t.Errorf("segment %s does not share the index list: %+v", s.ID, s.Links)
 		}
+	}
+}
+
+func TestSponsoredLinkPastTheCapReachesItsSegment(t *testing.T) {
+	const paid = `<p>Read more in <a href="https://shop.example/paid" rel="sponsored">this review</a>.</p>`
+	page := bytes.Replace(sameTextPage(maxKeyLinks), []byte("</article>"), []byte(paid+"</article>"), 1)
+	res, err := Extract(page, "https://example.com/post", testCfg(t))
+	if err != nil {
+		t.Fatalf("Extract: %v", err)
+	}
+	if len(res.Segments) != maxKeyLinks+1 {
+		t.Fatalf("%d segments, want %d", len(res.Segments), maxKeyLinks+1)
+	}
+	if last := res.Segments[maxKeyLinks]; !core.Sponsored(last.Links) {
+		t.Errorf("the sponsored link is lost: %+v", last.Links)
+	}
+}
+
+func TestBlockOverTheCapKeepsItsLinkShare(t *testing.T) {
+	var b strings.Builder
+	for i := range 2 * maxKeyLinks {
+		fmt.Fprintf(&b, `<a href="/p/%d" rel="sponsored">deal</a> `, i)
+	}
+	root := parse(t, "<html><body><p>"+b.String()+"</p></body></html>")
+	idx, _, _ := rawScan(root)
+	segs := segment(root, idx)
+	if len(segs) != 1 {
+		t.Fatalf("%d segments, want 1", len(segs))
+	}
+	linked := 0
+	for _, l := range segs[0].Links {
+		linked += len(l.Text)
+	}
+	words := len(strings.ReplaceAll(segs[0].Text, " ", ""))
+	if linked != words {
+		t.Errorf("links hold %d of %d characters of the block", linked, words)
+	}
+}
+
+func TestBlockWithoutLinksGetsTheCappedList(t *testing.T) {
+	var b strings.Builder
+	for i := range maxKeyLinks + 1 {
+		fmt.Fprintf(&b, `<p><a href="/p/%d">Buy</a></p>`, i)
+	}
+	root := parse(t, "<html><body>"+b.String()+"<p>Buy</p></body></html>")
+	idx, _, _ := rawScan(root)
+	segs := segment(root, idx)
+	if len(segs) != maxKeyLinks+2 {
+		t.Fatalf("%d segments, want %d", len(segs), maxKeyLinks+2)
+	}
+	if got := len(segs[maxKeyLinks+1].Links); got != maxKeyLinks {
+		t.Errorf("%d links, want the %d of the shared list", got, maxKeyLinks)
+	}
+}
+
+func TestSegmentDedupesOwnLinks(t *testing.T) {
+	root := parse(t, `<html><body><p><a href="/a">Buy</a> <a href="/a">Buy</a></p></body></html>`)
+	segs := segment(root, nil)
+	if len(segs) != 1 || len(segs[0].Links) != 1 {
+		t.Errorf("segments = %+v, want one with one link", segs)
 	}
 }
 
