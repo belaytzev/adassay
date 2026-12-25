@@ -320,6 +320,7 @@ func (s *Store) submit(e core.SubmitEntry, normVersion int, clientID string, see
 	var curVerdict, curSource, curReasons string
 	var curVotes, curPublished int
 	agree, challenger, refused := false, false, false
+	minRank := 0
 
 	// Publication is its own fact, not a shade of source: a row can be served
 	// because a seeder vouched for it while still recording who decided it.
@@ -342,12 +343,13 @@ func (s *Store) submit(e core.SubmitEntry, normVersion int, clientID string, see
 		challenger = true
 		// The stored count is a snapshot from the last write; backing keeps
 		// growing as installs age, so the rank guard has to count live.
-		if sourceRank(e.Source) < sourceRank(curSource) {
-			standing, err := backers(btx, s.d.clampSum, e.Hash, normVersion, curVerdict)
-			if err != nil {
-				return false, 0, err
-			}
-			if standing >= s.quorum {
+		standing, err := backers(btx, s.d.clampSum, e.Hash, normVersion, curVerdict)
+		if err != nil {
+			return false, 0, err
+		}
+		if standing >= s.quorum {
+			minRank = sourceRank(curSource)
+			if sourceRank(e.Source) < minRank {
 				refused, challenger, curVotes = true, false, standing
 			}
 		}
@@ -355,8 +357,9 @@ func (s *Store) submit(e core.SubmitEntry, normVersion int, clientID string, see
 
 	// Reputation moves once per install and hash: siding with a verdict that
 	// reached quorum without this install upholds it, and backing one that is
-	// overturned refutes it, at most once however the row flips. A refused
-	// submit costs nothing: it lost on rank, which proves nobody wrong.
+	// overturned refutes it, with at most one live refutation however the row
+	// flips. A refused submit costs nothing: it lost on rank, which proves
+	// nobody wrong.
 	var known int
 	if err := btx.QueryRow(
 		`SELECT COUNT(*) FROM confirmations WHERE hash = ? AND norm_version = ? AND client_id = ?`,
@@ -392,7 +395,15 @@ func (s *Store) submit(e core.SubmitEntry, normVersion int, clientID string, see
 		}
 	}
 
+	// Refused submits are saved with their weight, so against a standing quorum
+	// they must not add up behind one challenger of the right rank.
 	reach := n
+	if minRank > 0 {
+		reach, err = rankedBackers(btx, s.d.clampSum, e.Hash, normVersion, e.Verdict.String(), minRank)
+		if err != nil {
+			return false, 0, err
+		}
+	}
 	if seeder && e.Source == core.SourceSeed {
 		publish = true
 		if reach < s.quorum {

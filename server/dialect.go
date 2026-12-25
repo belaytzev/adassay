@@ -13,9 +13,10 @@ type dialect struct {
 }
 
 // Correlated on `i`. The cast keeps the clamp an integer on Postgres, where
-// COUNT is a bigint and a SUM over bigints turns numeric.
+// COUNT is a bigint and a SUM over bigints turns numeric. A seeder can hold
+// marks from before it became one, so the count skips seeders as refute does.
 const refutedCount = `(SELECT CAST(COUNT(*) AS INTEGER) FROM confirmations r
-	WHERE r.client_id = i.client_id AND r.refuted = 1 AND r.created > ?)`
+	WHERE r.client_id = i.client_id AND i.seeder = 0 AND r.refuted = 1 AND r.created > ?)`
 
 var sqliteDialect = dialect{
 	name:     "sqlite",

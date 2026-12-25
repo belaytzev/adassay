@@ -3,7 +3,9 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 
 	"adassay.com/internal/core"
@@ -35,8 +37,13 @@ func authenticate(w http.ResponseWriter, r *http.Request, st *Store, v any) (ins
 		return install{}, false
 	}
 	in, err := loadInstall(st.conn(), id)
-	if err != nil {
+	if errors.Is(err, errUnknownInstall) {
 		writeError(w, http.StatusUnauthorized, "register the install first: POST /v1/register")
+		return install{}, false
+	}
+	if err != nil {
+		slog.Error("authenticate failed", "err", err)
+		writeError(w, http.StatusInternalServerError, "install unavailable")
 		return install{}, false
 	}
 	if !in.verify(r.Header.Get(headerSecret)) {

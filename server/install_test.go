@@ -27,6 +27,24 @@ func TestUnregisteredInstallCannotWrite(t *testing.T) {
 	}
 }
 
+func TestDatabaseErrorIsNotAnUnknownInstall(t *testing.T) {
+	st := newTestStore(t)
+	mux := testMux(st)
+	st.Close()
+	entry := core.SubmitEntry{Hash: strings.Repeat("a", 64), Verdict: core.Drop, Source: core.SourceRules}
+	if code := submitAs(t, mux, testClient, "", "", entry); code != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500: a 401 tells a registered client to register again", code)
+	}
+}
+
+func TestNewDatabaseKeepsTheColumnV02Reads(t *testing.T) {
+	st := newTestStore(t)
+	var n int
+	if err := st.conn().QueryRow(`SELECT refuted FROM installs WHERE client_id = ?`, testClient).Scan(&n); err != nil {
+		t.Errorf("installs.refuted: %v, want it readable after a rollback", err)
+	}
+}
+
 func TestRegisterIssuesUsableCredentials(t *testing.T) {
 	st := newTestStore(t)
 	w := httptest.NewRecorder()

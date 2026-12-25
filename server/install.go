@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ CREATE TABLE IF NOT EXISTS installs (
 	secret    BLOB    NOT NULL,
 	created   INTEGER NOT NULL,
 	upheld    INTEGER NOT NULL DEFAULT 0,
+	refuted   INTEGER NOT NULL DEFAULT 0, -- unused, kept for a rollback to v0.2
 	seeder    INTEGER NOT NULL DEFAULT 0
 );
 `
@@ -64,8 +66,11 @@ func loadInstall(q queryer, clientID string) (install, error) {
 		`SELECT i.client_id, i.secret, i.created, i.upheld, `+refutedCount+`, i.seeder
 		 FROM installs i WHERE i.client_id = ?`,
 		refutedCutoff(), clientID).Scan(&in.clientID, &in.secret, &created, &in.upheld, &in.refuted, &seeder)
-	if err != nil {
+	if errors.Is(err, sql.ErrNoRows) {
 		return install{}, errUnknownInstall
+	}
+	if err != nil {
+		return install{}, fmt.Errorf("server: load install: %w", err)
 	}
 	in.created = time.Unix(created, 0)
 	in.seeder = seeder != 0

@@ -222,6 +222,14 @@ func TestOverturnSkipsSeeders(t *testing.T) {
 	if _, ref := reputation(t, st, client(1)); ref != 1 {
 		t.Errorf("client 1 refuted = %d, want 1: only seeders are exempt", ref)
 	}
+
+	markSeeder(t, st, client(1))
+	if _, ref := reputation(t, st, client(1)); ref != 0 {
+		t.Errorf("client 1 refuted = %d, want 0: a mark from before it became a seeder must not count", ref)
+	}
+	if n, err := backers(st.conn(), st.d.clampSum, hash, core.NormVersion, core.Drop.String()); err != nil || n != 3 {
+		t.Errorf("drop backers = %d (%v), want 1 for the first seeder and 2 for client 1, upheld once", n, err)
+	}
 }
 
 func TestRankGuardCountsLiveBacking(t *testing.T) {
@@ -259,5 +267,22 @@ func TestRankGuardCountsLiveBacking(t *testing.T) {
 	got := stored(t, st, hash)
 	if got.Verdict != core.Keep || got.Source != core.SourceHuman {
 		t.Fatalf("entry = %+v, want the human quorum to stand against lower-ranked machines", got)
+	}
+
+	// The refused drops are saved with their weight, three in all.
+	for _, c := range []int{7, 8} {
+		voteAs(t, mux, client(c), hash, core.Drop)
+		if got := stored(t, st, hash); got.Verdict != core.Keep {
+			t.Fatalf("verdict = %v after client %d, want keep: refused machines must not complete a human challenge", got.Verdict, c)
+		}
+	}
+	for _, c := range []int{1, 2, 3} {
+		if _, ref := reputation(t, st, client(c)); ref != 0 {
+			t.Errorf("client %d refuted = %d, want 0 while its verdict stands", c, ref)
+		}
+	}
+	voteAs(t, mux, client(9), hash, core.Drop)
+	if got := stored(t, st, hash); got.Verdict != core.Drop {
+		t.Errorf("verdict = %v, want drop: three humans outvote three humans", got.Verdict)
 	}
 }

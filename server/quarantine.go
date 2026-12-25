@@ -20,8 +20,9 @@ CREATE TABLE IF NOT EXISTS confirmations (
 );
 `
 
-// The mark is a flag on the confirmation, so flipping back and forth cannot
-// charge an install twice for one hash.
+// The mark is a flag on the confirmation, so an install carries at most one
+// live refutation per hash however often the row flips. Once the mark expires
+// or an operator resets it, the same confirmation can be refuted again.
 func refute(ex execer, hash string, normVersion int, verdict string) error {
 	if _, err := ex.Exec(
 		`UPDATE confirmations SET refuted = 1
@@ -74,13 +75,18 @@ func backersOf(clamp string) string {
 func backersCutoff() int64 { return time.Now().Add(-installMinAge).Unix() }
 
 func backers(ex queryer, clamp, hash string, normVersion int, verdict string) (int, error) {
+	return rankedBackers(ex, clamp, hash, normVersion, verdict, 0)
+}
+
+func rankedBackers(ex queryer, clamp, hash string, normVersion int, verdict string, minRank int) (int, error) {
 	cutoff := backersCutoff()
 	var n int
 	err := ex.QueryRow(
 		`SELECT COALESCE(SUM(`+clamp+`), 0)
 		 FROM confirmations c JOIN installs i ON i.client_id = c.client_id
-		 WHERE c.hash = ? AND c.norm_version = ? AND c.verdict = ? AND i.created <= ?`,
-		installMaxWeit, refutedPenalty, refutedCutoff(), hash, normVersion, verdict, cutoff).Scan(&n)
+		 WHERE c.hash = ? AND c.norm_version = ? AND c.verdict = ? AND i.created <= ?
+		   AND c.source_rank >= ?`,
+		installMaxWeit, refutedPenalty, refutedCutoff(), hash, normVersion, verdict, cutoff, minRank).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("server: quarantine: %w", err)
 	}
