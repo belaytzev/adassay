@@ -2,9 +2,11 @@ package rules
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"adassay.com/internal/config"
 	"adassay.com/internal/core"
@@ -296,18 +298,31 @@ func TestShopLabelLength(t *testing.T) {
 	}
 }
 
-// A string rebuilt per match shows up as an allocation count that grows with n.
+// Allocations catch a string rebuilt per match, time catches a rescan that allocates nothing.
 func TestCutLabelsLinear(t *testing.T) {
-	labels := patterns(t).ShopLabels
-	allocs := func(n int) float64 {
+	labels := []string{"buy"}
+	cost := func(n int) (float64, time.Duration) {
 		s := strings.Repeat("buy ", n)
 		if got, matched := cutLabels(s, labels); !matched || strings.TrimSpace(got) != "" {
 			t.Fatalf("n=%d: labels left in the text, matched = %v", n, matched)
 		}
-		return testing.AllocsPerRun(5, func() { cutLabels(s, labels) })
+		fastest := time.Duration(math.MaxInt64)
+		for range 10 {
+			start := time.Now()
+			cutLabels(s, labels)
+			fastest = min(fastest, time.Since(start))
+		}
+		return testing.AllocsPerRun(5, func() { cutLabels(s, labels) }), fastest
 	}
-	if small, large := allocs(500), allocs(4000); large != small {
-		t.Errorf("allocations grew with the number of labels: %v at 500, %v at 4000", small, large)
+	const n = 4000
+	smallAllocs, smallTime := cost(n)
+	largeAllocs, largeTime := cost(8 * n)
+	if largeAllocs != smallAllocs {
+		t.Errorf("allocations grew with the number of labels: %v at n, %v at 8n", smallAllocs, largeAllocs)
+	}
+	// A linear pass gives about 8, a quadratic one about 64.
+	if largeTime > 24*smallTime {
+		t.Errorf("time grew faster than the text: %v at n, %v at 8n", smallTime, largeTime)
 	}
 }
 

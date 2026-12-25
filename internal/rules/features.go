@@ -209,7 +209,8 @@ func shopLabel(text string, labels []string) bool {
 }
 
 func cutLabels(s string, labels []string) (string, bool) {
-	// Longest first, so "keh camera" wins over "keh" and leaves no "camera" behind.
+	// Left to right, the longest label wins at one position: "keh camera" beats "keh".
+	// A label that starts earlier beats a longer one that overlaps it.
 	sorted := slices.Clone(labels)
 	slices.SortFunc(sorted, func(a, b string) int { return len(b) - len(a) })
 	var out strings.Builder
