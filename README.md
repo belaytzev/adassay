@@ -390,6 +390,7 @@ Features are fixed in code: `rel_sponsored`, `promo_code`, `affiliate_link`, `di
 `brand_density`, `cta_urgency`, `shop_button`. A missing weight fails to load rather than counting
 as zero. `shop_button` weighs nothing on its own: an affiliate link whose text is only retailer
 names, call-to-action words and prices (`View Deal`, `$129 at Amazon`) is dropped by a shortcut.
+A paragraph above 200 characters never counts as a button.
 
 ```yaml
 l2:

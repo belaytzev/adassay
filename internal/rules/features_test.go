@@ -275,6 +275,59 @@ func TestShopButton(t *testing.T) {
 	}
 }
 
+func TestShopLabelLength(t *testing.T) {
+	labels := []string{"buy"}
+	cases := []struct {
+		name string
+		text string
+		want bool
+	}{
+		{"empty", "", false},
+		{"at the limit", "buy" + strings.Repeat(" ", 197), true},
+		{"one rune above", "buy" + strings.Repeat(" ", 198), false},
+		{"limit counts runes, not bytes", "buy" + strings.Repeat("€", 197), true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := shopLabel(c.text, labels); got != c.want {
+				t.Errorf("shopLabel = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// A string rebuilt per match shows up as an allocation count that grows with n.
+func TestCutLabelsLinear(t *testing.T) {
+	labels := patterns(t).ShopLabels
+	allocs := func(n int) float64 {
+		s := strings.Repeat("buy ", n)
+		if got, matched := cutLabels(s, labels); !matched || strings.TrimSpace(got) != "" {
+			t.Fatalf("n=%d: labels left in the text, matched = %v", n, matched)
+		}
+		return testing.AllocsPerRun(5, func() { cutLabels(s, labels) })
+	}
+	if small, large := allocs(500), allocs(4000); large != small {
+		t.Errorf("allocations grew with the number of labels: %v at 500, %v at 4000", small, large)
+	}
+}
+
+func BenchmarkCutLabels(b *testing.B) {
+	cfg, err := config.Load("")
+	if err != nil {
+		b.Fatalf("config: %v", err)
+	}
+	for _, kib := range []int{64, 128, 256} {
+		s := strings.Repeat("buy ", kib<<10/4)
+		b.Run(fmt.Sprintf("%dKiB", kib), func(b *testing.B) {
+			b.SetBytes(int64(len(s)))
+			b.ReportAllocs()
+			for b.Loop() {
+				cutLabels(s, cfg.L2.Patterns.ShopLabels)
+			}
+		})
+	}
+}
+
 func TestDetectOrderAndIndependence(t *testing.T) {
 	seg := core.Segment{
 		Text:  "На правах рекламы: используйте промокод SAVE20. Успей купить ShopMax, ShopMax только сегодня со скидкой.",
