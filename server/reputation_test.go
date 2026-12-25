@@ -223,12 +223,19 @@ func TestOverturnSkipsSeeders(t *testing.T) {
 		t.Errorf("client 1 refuted = %d, want 1: only seeders are exempt", ref)
 	}
 
-	markSeeder(t, st, client(1))
+	// The weight ignores the marks of a current seeder, so only a revoked one
+	// shows whether the overturn marked it.
+	if err := st.markSeeders([]string{client(1)}); err != nil {
+		t.Fatalf("markSeeders: %v", err)
+	}
+	if _, ref := reputation(t, st, testClient); ref != 0 {
+		t.Errorf("revoked seeder refuted = %d, want 0: the overturn must not have marked it", ref)
+	}
 	if _, ref := reputation(t, st, client(1)); ref != 0 {
 		t.Errorf("client 1 refuted = %d, want 0: a mark from before it became a seeder must not count", ref)
 	}
 	if n, err := backers(st.conn(), st.d.clampSum, hash, core.NormVersion, core.Drop.String()); err != nil || n != 3 {
-		t.Errorf("drop backers = %d (%v), want 1 for the first seeder and 2 for client 1, upheld once", n, err)
+		t.Errorf("drop backers = %d (%v), want 1 for the revoked seeder and 2 for client 1, upheld once", n, err)
 	}
 }
 
