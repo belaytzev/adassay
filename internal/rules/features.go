@@ -190,28 +190,52 @@ var (
 	shopFiller    = map[string]bool{"at": true, "on": true, "from": true, "в": true, "на": true}
 )
 
+const shopRunes = 200
+
 // A shop button is nothing but retailer names, call-to-action words and prices.
 // A product name left over means a linked heading, which the reader needs.
 func shopLabel(text string, labels []string) bool {
-	s := price.ReplaceAllString(parenthetical.ReplaceAllString(text, " "), " ")
-	// Longest first, so "keh camera" goes before "keh" leaves "camera" behind.
-	sorted := slices.Clone(labels)
-	slices.SortFunc(sorted, func(a, b string) int { return len(b) - len(a) })
-	matched := false
-	for _, l := range sorted {
-		for i := 0; i+len(l) <= len(s); i++ {
-			if strings.EqualFold(s[i:i+len(l)], l) && bounded(s, i, len(l)) {
-				s = s[:i] + " " + s[i+len(l):]
-				matched = true
-			}
-		}
+	if utf8.RuneCountInString(text) > shopRunes {
+		return false
 	}
+	s := price.ReplaceAllString(parenthetical.ReplaceAllString(text, " "), " ")
+	s, matched := cutLabels(s, labels)
 	for _, w := range strings.FieldsFunc(s, func(r rune) bool { return !isWord(r) }) {
 		if !shopFiller[strings.ToLower(w)] {
 			return false
 		}
 	}
 	return matched
+}
+
+func cutLabels(s string, labels []string) (string, bool) {
+	// Left to right, the longest label wins at one position: "keh camera" beats "keh".
+	// A label that starts earlier beats a longer one that overlaps it.
+	sorted := slices.Clone(labels)
+	slices.SortFunc(sorted, func(a, b string) int { return len(b) - len(a) })
+	var out strings.Builder
+	out.Grow(len(s))
+	matched := false
+	for i := 0; i < len(s); {
+		if n := labelAt(s, i, sorted); n > 0 {
+			out.WriteByte(' ')
+			i += n
+			matched = true
+			continue
+		}
+		out.WriteByte(s[i])
+		i++
+	}
+	return out.String(), matched
+}
+
+func labelAt(s string, i int, labels []string) int {
+	for _, l := range labels {
+		if i+len(l) <= len(s) && strings.EqualFold(s[i:i+len(l)], l) && bounded(s, i, len(l)) {
+			return len(l)
+		}
+	}
+	return 0
 }
 
 // A review whose product name carries a sponsored link is still the review; only a segment that is the link gets dropped.
