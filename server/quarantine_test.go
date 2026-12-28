@@ -233,6 +233,7 @@ func TestForgedForwardedIPIsIgnored(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newGuard: %v", err)
 	}
+	stopClock(untrusted.lim)
 	mux := newMux(st, untrusted, &metrics{})
 	for i := 0; i <= writeBurst; i++ {
 		code := submitAs(t, mux, client(1), "203.0.113.7:4000", fmt.Sprintf("198.51.100.%d", i), entry)
@@ -248,6 +249,7 @@ func TestForgedForwardedIPIsIgnored(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newGuard: %v", err)
 	}
+	stopClock(trusted.lim)
 	mux = newMux(st, trusted, &metrics{})
 	for i := 0; i <= writeBurst; i++ {
 		code := submitAs(t, mux, client(1), "203.0.113.7:4000", fmt.Sprintf("198.51.100.%d", i), entry)
@@ -425,6 +427,46 @@ func TestUpgradeKeepsServingWhatSourceSeedUsedToPublish(t *testing.T) {
 	if !published(t, st, hash) {
 		t.Error("rows the old build served on source = 'seed' must stay served after the flag " +
 			"takes over: the upgrade would otherwise blank a live bucket with no way back")
+	}
+}
+
+func TestUpgradeCountsRefutationsFromConfirmations(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy-refuted.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("open legacy: %v", err)
+	}
+	// The v0.2 tables, with a running total on installs.
+	if _, err := db.Exec(`CREATE TABLE installs (
+		client_id TEXT PRIMARY KEY, secret BLOB NOT NULL, created INTEGER NOT NULL,
+		upheld INTEGER NOT NULL DEFAULT 0, refuted INTEGER NOT NULL DEFAULT 0,
+		seeder INTEGER NOT NULL DEFAULT 0);
+		CREATE TABLE confirmations (
+		hash TEXT NOT NULL, norm_version INTEGER NOT NULL, client_id TEXT NOT NULL,
+		verdict TEXT NOT NULL, source_rank INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL,
+		refuted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (hash, norm_version, client_id));
+		INSERT INTO installs VALUES (?, x'00', 0, 0, 2, 0);
+		INSERT INTO confirmations VALUES ('old', 1, ?, 'drop', 1, ?, 1), ('new', 1, ?, 'drop', 1, ?, 1)`,
+		client(1),
+		client(1), time.Now().Add(-2*refutedTTL).Unix(),
+		client(1), time.Now().Unix()); err != nil {
+		t.Fatalf("legacy schema: %v", err)
+	}
+	db.Close()
+
+	// Twice, because every start runs the migrations.
+	for range 2 {
+		st, err := openStore(path)
+		if err != nil {
+			t.Fatalf("openStore: %v", err)
+		}
+		if _, ref := reputation(t, st, client(1)); ref != 1 {
+			t.Errorf("refuted = %d, want 1: only the recent refutation, whatever the old total says", ref)
+		}
+		if _, _, err := registerInstall(st.conn()); err != nil {
+			t.Errorf("register on an upgraded database: %v", err)
+		}
+		st.Close()
 	}
 }
 

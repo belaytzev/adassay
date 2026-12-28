@@ -60,3 +60,20 @@ wrote while both were up, and it has just been repaired.
 
 The same shape applies to the next column: write the backfill so it can be run
 again by hand, and say so here.
+
+`installs.refuted` needs no backfill. The server neither reads nor writes it:
+it counts the marks in `confirmations.refuted` that are younger than 90 days.
+The column stays in the schema so that v0.2 can still run on the database
+after a rollback. v0.2 then uses its own old totals again.
+
+During a rolling update the old replica still follows the old rules, and the
+new one counts what it wrote:
+
+- it marks submits that it refused on source rank, and it marks seeders. The
+  new server ignores the marks of seeders and counts the others until they
+  are 90 days old
+- a resubmit through it moves the date of a live mark, which restarts the 90
+  days
+
+To lift such a penalty earlier, use the reset SQL in
+[the main README](../README.md), under "Running the shared database".

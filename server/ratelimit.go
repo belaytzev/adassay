@@ -105,10 +105,11 @@ type limiter struct {
 	rate  rate.Limit
 	burst int
 	seen  map[string]*rate.Limiter
+	now   func() time.Time
 }
 
 func newLimiter(r rate.Limit, burst int) *limiter {
-	return &limiter{rate: r, burst: burst, seen: map[string]*rate.Limiter{}}
+	return &limiter{rate: r, burst: burst, seen: map[string]*rate.Limiter{}, now: time.Now}
 }
 
 func (l *limiter) allow(ip string) bool { return l.allowN(ip, 1) }
@@ -132,12 +133,13 @@ func (l *limiter) allowN(ip string, n int) bool {
 		lim = rate.NewLimiter(l.rate, l.burst)
 		l.seen[ip] = lim
 	}
-	return lim.AllowN(time.Now(), n)
+	return lim.AllowN(l.now(), n)
 }
 
 func (l *limiter) prune() {
+	now := l.now()
 	for ip, lim := range l.seen {
-		if lim.Tokens() >= float64(l.burst) {
+		if lim.TokensAt(now) >= float64(l.burst) {
 			delete(l.seen, ip)
 		}
 	}
