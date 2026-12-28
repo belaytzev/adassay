@@ -333,9 +333,15 @@ func clientIP(r *http.Request, trusted []netip.Prefix) string {
 func forwardedFor(h http.Header, trusted []netip.Prefix) (netip.Addr, bool) {
 	hops := strings.Split(strings.Join(h.Values("X-Forwarded-For"), ","), ",")
 	for _, hop := range slices.Backward(hops) {
-		addr, err := netip.ParseAddr(strings.TrimSpace(hop))
+		hop = strings.TrimSpace(hop)
+		addr, err := netip.ParseAddr(hop)
 		if err != nil {
-			return netip.Addr{}, false
+			// Some proxies write the port too.
+			withPort, err := netip.ParseAddrPort(hop)
+			if err != nil {
+				return netip.Addr{}, false
+			}
+			addr = withPort.Addr()
 		}
 		if !isTrusted(addr, trusted) {
 			return addr, true
@@ -345,7 +351,9 @@ func forwardedFor(h http.Header, trusted []netip.Prefix) (netip.Addr, bool) {
 }
 
 func isTrusted(addr netip.Addr, trusted []netip.Prefix) bool {
-	addr = addr.Unmap()
+	// Prefix.Contains is false for any address with a zone, and a link-local
+	// peer always has one.
+	addr = addr.Unmap().WithZone("")
 	return slices.ContainsFunc(trusted, func(p netip.Prefix) bool { return p.Contains(addr) })
 }
 
@@ -362,8 +370,17 @@ func parseProxies(list string) ([]netip.Prefix, error) {
 			if err != nil {
 				return nil, fmt.Errorf("adassay: web: trusted proxy %q is neither an address nor a CIDR", field)
 			}
-			addr = addr.Unmap()
+			if addr.Zone() != "" {
+				return nil, fmt.Errorf("adassay: web: trusted proxy %q has a zone, list the address without it", field)
+			}
 			p = netip.PrefixFrom(addr, addr.BitLen())
+		}
+		// isTrusted compares unmapped addresses.
+		if p.Addr().Is4In6() {
+			if p.Bits() < 96 {
+				return nil, fmt.Errorf("adassay: web: trusted proxy %q is wider than IPv4, list an IPv4 CIDR", field)
+			}
+			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
 		}
 		trusted = append(trusted, p)
 	}

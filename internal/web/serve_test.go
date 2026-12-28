@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"regexp"
 	"strings"
 	"sync"
@@ -557,7 +558,7 @@ func TestForwardedVisitorsShareLimitsUnlessTheProxyIsTrusted(t *testing.T) {
 }
 
 func TestClientIPReadsForwardedForFromTheRight(t *testing.T) {
-	trusted, err := parseProxies("192.0.2.0/24, 2001:db8:f::1")
+	trusted, err := parseProxies("192.0.2.0/24, 2001:db8:f::1, fe80::1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -577,6 +578,10 @@ func TestClientIPReadsForwardedForFromTheRight(t *testing.T) {
 		{"a mapped IPv4 visitor", proxy, []string{"::ffff:203.0.113.1"}, "203.0.113.1"},
 		{"a proxy on a mapped IPv4 address", "::ffff:192.0.2.10", []string{"203.0.113.1"}, "203.0.113.1"},
 		{"a proxy on IPv6", "2001:db8:f::1", []string{"203.0.113.1"}, "203.0.113.1"},
+		{"a link-local proxy", "fe80::1%eth0", []string{"203.0.113.1"}, "203.0.113.1"},
+		{"an address with a port", proxy, []string{"203.0.113.1:54321"}, "203.0.113.1"},
+		{"an IPv6 address with a port", proxy, []string{"[2001:db8:1::5]:443"}, "2001:db8:1::/64"},
+		{"a trusted hop with a port", proxy, []string{"203.0.113.1, 192.0.2.11:80"}, "203.0.113.1"},
 		{"no header", proxy, nil, proxy},
 		{"an empty header", proxy, []string{""}, proxy},
 		{"only trusted addresses", proxy, []string{"192.0.2.11"}, proxy},
@@ -606,6 +611,36 @@ func TestParseProxies(t *testing.T) {
 	got, err := parseProxies(" 192.0.2.7 , 2001:db8::/32 ,")
 	if err != nil || len(got) != 2 {
 		t.Errorf("parseProxies = %v, %v, want two prefixes", got, err)
+	}
+
+	// An entry that parses but matches no peer is a proxy lost in silence.
+	matches := []struct{ entry, in, out string }{
+		{"192.0.2.7", "192.0.2.7", "192.0.2.8"},
+		{"192.0.2.7/24", "::ffff:192.0.2.9", "192.0.3.1"},
+		{"::ffff:192.0.2.7", "192.0.2.7", "192.0.2.8"},
+		{"::ffff:192.0.2.0/120", "192.0.2.9", "192.0.3.1"},
+		{"2001:db8::/32", "2001:db8::1", "2001:db9::1"},
+		{"fe80::1", "fe80::1%eth0", "fe80::2%eth0"},
+		{"fe80::/10", "fe80::1%eth0", "2001:db8::1"},
+	}
+	for _, m := range matches {
+		trusted, err := parseProxies(m.entry)
+		if err != nil {
+			t.Errorf("parseProxies(%q): %v", m.entry, err)
+			continue
+		}
+		if !isTrusted(netip.MustParseAddr(m.in), trusted) {
+			t.Errorf("%q does not match %s", m.entry, m.in)
+		}
+		if isTrusted(netip.MustParseAddr(m.out), trusted) {
+			t.Errorf("%q matches %s", m.entry, m.out)
+		}
+	}
+
+	for _, bad := range []string{"tunnel.example", "192.0.2.0/33", "::ffff:192.0.2.0/95", "fe80::1%eth0", "fe80::1%eth0/64"} {
+		if got, err := parseProxies(bad); err == nil || !strings.Contains(err.Error(), bad) {
+			t.Errorf("parseProxies(%q) = %v, %v, want an error that names it", bad, got, err)
+		}
 	}
 }
 

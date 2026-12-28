@@ -478,12 +478,14 @@ analyses run at once at most, and the fifth is answered with 503 rather than que
 holds memory, and a per-address limit does not bound how many addresses there are.
 
 Behind a tunnel or a reverse proxy every request arrives from the proxy, so by default all
-visitors share one bucket and one running analysis. List the proxy's addresses or CIDRs,
+visitors share one bucket and one running analysis. List the addresses or CIDRs of your proxies,
 comma-separated, in `--trusted-proxies` / `ADASSAY_TRUSTED_PROXIES`, and both limits use the
 visitor's address from `X-Forwarded-For` instead: the rightmost one that is not itself a trusted
-proxy. The proxy has to append the address it sees to that header, or overwrite the header with
-it. From any other peer the header is ignored. When it is missing or unreadable, the proxy's own
-address counts. An entry that is neither an address nor a CIDR stops the start.
+proxy. In a chain list every proxy, or the visitors of an unlisted one share its address. Each
+proxy has to append the address it sees to that header, or overwrite the header with it. From any
+other peer the header is ignored. When it is missing or unreadable, or names only trusted proxies,
+the address of the proxy that connected counts. An entry that cannot be used stops the start. The
+shared database server has a setting of the same name, but reads `CF-Connecting-IP` instead.
 
 An analysis has 30 seconds in all: 20 for the fetch, as in the CLI, and 10 for the work after it,
 which the CLI does not limit. Past either it is answered as a page that could not be read. A
