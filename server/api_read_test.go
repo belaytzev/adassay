@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"adassay.com/internal/core"
 	"adassay.com/internal/store"
@@ -30,11 +31,19 @@ func newTestStore(t *testing.T) *Store {
 	return st
 }
 
+// A spent burst refills by the second, and a slow runner takes longer than
+// that to spend it.
+func stopClock(l *limiter) {
+	now := time.Now()
+	l.now = func() time.Time { return now }
+}
+
 func testMux(st *Store) *http.ServeMux {
 	g, err := newGuard("")
 	if err != nil {
 		panic(err)
 	}
+	stopClock(g.lim)
 	if st.mx == nil {
 		st.mx = &metrics{}
 	}

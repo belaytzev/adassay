@@ -23,7 +23,7 @@ func (s *Store) put(e core.BucketEntry, normVersion int) error {
 	for i := 0; i < s.quorum; i++ {
 		id := "seed-" + strconv.Itoa(i)
 		if _, err := s.conn().Exec(
-			`INSERT INTO installs (client_id, secret, created, upheld, refuted) VALUES (?, ?, ?, 0, 0)
+			`INSERT INTO installs (client_id, secret, created) VALUES (?, ?, ?)
 			 ON CONFLICT (client_id) DO NOTHING`,
 			id, sum[:], time.Now().Add(-30*24*time.Hour).Unix()); err != nil {
 			return err
