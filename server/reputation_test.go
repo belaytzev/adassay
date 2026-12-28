@@ -239,6 +239,39 @@ func TestOverturnSkipsSeeders(t *testing.T) {
 	}
 }
 
+func TestRefusedSubmitsCountOnceTheQuorumIsLost(t *testing.T) {
+	st := newTestStore(t)
+	st.quorum = 3
+	mux := testMux(st)
+	hash, elsewhere := strings.Repeat("8", 64), strings.Repeat("7", 64)
+	drop := core.SubmitEntry{Hash: hash, Verdict: core.Drop, Source: core.SourceRules}
+
+	for _, c := range []int{1, 2, 3} {
+		voteAs(t, mux, client(c), hash, core.Keep)
+	}
+	for _, c := range []int{4, 5, 6} {
+		submitAs(t, mux, client(c), "", "", drop)
+	}
+	if got := stored(t, st, hash); got.Verdict != core.Keep {
+		t.Fatalf("verdict = %v, want keep while three humans stand behind it", got.Verdict)
+	}
+
+	if err := confirm(st.conn(), elsewhere, core.NormVersion, client(1), core.Drop.String(), core.SourceRules); err != nil {
+		t.Fatalf("confirm: %v", err)
+	}
+	if err := refute(st.conn(), elsewhere, core.NormVersion, core.Drop.String()); err != nil {
+		t.Fatalf("refute: %v", err)
+	}
+	if published(t, st, hash) {
+		t.Fatal("two humans are below the quorum, so keep must not be served")
+	}
+
+	submitAs(t, mux, client(4), "", "", drop)
+	if got := stored(t, st, hash); got.Verdict != core.Drop {
+		t.Errorf("verdict = %v, want drop: without a standing quorum the saved submits count", got.Verdict)
+	}
+}
+
 func TestRankGuardCountsLiveBacking(t *testing.T) {
 	st := newTestStore(t)
 	st.quorum = 3

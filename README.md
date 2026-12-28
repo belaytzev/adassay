@@ -541,13 +541,18 @@ agree. A fresh install carries zero weight for its first day, an established one
 confirmed contributions raise it to at most 4, refuted ones sink it back. A contribution is
 refuted when the verdict it backed is overturned. A submit that the server rejects because a
 higher-ranked source already holds a quorum is saved and costs nothing. It does not help to
-overturn that quorum either: only contributions of the same or a higher rank count for that. A
+overturn that quorum either: only contributions of the same or a higher rank count for that. If
+the quorum is lost later, for example because one of its installs is refuted elsewhere, saved
+contributions of every rank count again, and the next submit can overturn the verdict. A
 refutation takes 2 off the weight until the refuted contribution is 90 days old, so an install
 that stops losing gets its weight back. Refutations do not count against a seeder install.
-Registering in bulk buys patience, not influence. The same weighted sum decides both questions —
-whether a write is accepted and whether a verdict is served — so nothing can be accepted and then
-not served, or the reverse. Seeded verdicts are the one exception, and they carry their own flag rather than
-a forged count; see below.
+Registering in bulk buys patience, not influence.
+
+The same weighted sum decides whether a write is accepted and whether a verdict is served, with
+two exceptions. Against a standing quorum, a challenge counts only the part of the sum that has
+the required rank. An accepted challenge therefore always has the quorum to be served as well.
+Seeded verdicts are the other exception, and they carry their own flag rather than a forged
+count; see below.
 
 **Resetting or removing an install.** Run the SQL against the server's database, sqlite or
 Postgres. It takes effect at once and needs no restart. To lift the penalty of an install before

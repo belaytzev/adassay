@@ -61,6 +61,8 @@ func confirm(ex execer, hash string, normVersion int, clientID, verdict, source 
 // has to agree with backers below: one count decides what is accepted, the
 // other what is served, and a verdict accepted but never served — or served
 // on backing that was refused — is the defect that keeps coming back.
+// rankedBackers accepts on less than this sum, never on more, so a challenge
+// it lets through is served too.
 //
 // Correlated on `v`, so the caller selects FROM verdicts v. Its placeholders
 // are the two clamp bounds, the refutation cutoff and the age cutoff, in that
