@@ -600,7 +600,9 @@ adassay seed --feeds deploy/seed/feeds.txt --since 24h --limit 60 --pause 10s
 ```
 
 It walks the feeds, keeps articles published inside the window, shuffles them, and visits them
-with a pause in between. Verdicts go out as `source=seed` and are published immediately,
+with a pause in between. A feed URL and a page in `--urls` may be on localhost, because you name
+them. A link inside a feed may not: it is refused, counted as failed, and the run goes on.
+Verdicts go out as `source=seed` and are published immediately,
 without waiting for quorum — which is why the right to send them is granted per install:
 
 1. register the host: `curl -X POST https://api.adassay.com/v1/register`

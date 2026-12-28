@@ -37,6 +37,12 @@ func Get(ctx context.Context, pageURL string) ([]byte, error) {
 	return get(ctx, &http.Client{Timeout: Timeout, Transport: &hops{direct: direct, redirected: redirected}}, pageURL)
 }
 
+// GetLinked is Get for a URL that came from outside content rather than from the
+// user: loopback is refused on the first hop too.
+func GetLinked(ctx context.Context, pageURL string) ([]byte, error) {
+	return get(ctx, linkedClient, pageURL)
+}
+
 // GetPublic is Get for the hosted demo, where localhost is somebody else's machine.
 func GetPublic(ctx context.Context, pageURL string) ([]byte, error) {
 	return get(ctx, publicClient, pageURL)
@@ -161,5 +167,6 @@ func (h *hops) RoundTrip(req *http.Request) (*http.Response, error) {
 var (
 	direct       = newTransport(refuse)
 	redirected   = newTransport(refuseLoopback)
+	linkedClient = &http.Client{Timeout: Timeout, Transport: redirected}
 	publicClient = &http.Client{Timeout: Timeout, Transport: newTransport(refusePublic)}
 )

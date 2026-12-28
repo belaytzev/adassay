@@ -24,6 +24,11 @@ import (
 
 const seedPause = 5 * time.Second
 
+type seedPage struct {
+	url      string
+	fromFeed bool
+}
+
 type feedItem struct {
 	Link      string `xml:"link"`
 	PubDate   string `xml:"pubDate"`
@@ -103,8 +108,8 @@ func seed(args []string, stdout io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "seed: %d pages to visit\n", len(targets))
 	if *dry {
-		for _, u := range targets {
-			fmt.Fprintln(stdout, " ", u)
+		for _, t := range targets {
+			fmt.Fprintln(stdout, " ", t.url)
 		}
 		return nil
 	}
@@ -127,14 +132,14 @@ func seed(args []string, stdout io.Writer) error {
 	p := &pipeline.Pipeline{Cfg: cfg, Cache: st, Shared: client, Judge: judge.New(cfg.Judge)}
 
 	var visited, queued, failed int
-	for i, u := range targets {
+	for i, t := range targets {
 		if i > 0 {
 			time.Sleep(*pause)
 		}
-		res, err := visit(u, cfg, st, p)
+		res, err := visit(t, cfg, st, p)
 		if err != nil {
 			failed++
-			fmt.Fprintf(stdout, "  %s: %v\n", short(u), err)
+			fmt.Fprintf(stdout, "  %s: %v\n", short(t.url), err)
 			continue
 		}
 		visited++
@@ -145,19 +150,23 @@ func seed(args []string, stdout io.Writer) error {
 			}
 		}
 		queued += out.Record(res, p.Adopted)
-		fmt.Fprintf(stdout, "  %s: %d segments, %d dropped, %d hidden\n", short(u), len(res.Segments), n, len(res.Hidden))
+		fmt.Fprintf(stdout, "  %s: %d segments, %d dropped, %d hidden\n", short(t.url), len(res.Segments), n, len(res.Hidden))
 	}
 
 	fmt.Fprintf(stdout, "seed: %d visited, %d failed, %d verdicts queued\n", visited, failed, queued)
 	return out.FlushNow()
 }
 
-func visit(pageURL string, cfg *config.Config, st *store.Store, p *pipeline.Pipeline) (core.Result, error) {
-	page, err := fetch.Get(context.Background(), pageURL)
+func visit(t seedPage, cfg *config.Config, st *store.Store, p *pipeline.Pipeline) (core.Result, error) {
+	get := fetch.Get
+	if t.fromFeed {
+		get = fetch.GetLinked
+	}
+	page, err := get(context.Background(), t.url)
 	if err != nil {
 		return core.Result{}, err
 	}
-	res, err := extract.Extract(context.Background(), page, pageURL, cfg.L1)
+	res, err := extract.Extract(context.Background(), page, t.url, cfg.L1)
 	if err != nil {
 		return core.Result{}, err
 	}
@@ -169,11 +178,11 @@ func visit(pageURL string, cfg *config.Config, st *store.Store, p *pipeline.Pipe
 	return p.Run(context.Background(), res)
 }
 
-func collect(feedsFile, urlsFile string, since time.Duration) ([]string, error) {
+func collect(feedsFile, urlsFile string, since time.Duration) ([]seedPage, error) {
 	seen := map[string]bool{}
-	var out []string
+	var out []seedPage
 
-	add := func(u string) {
+	add := func(u string, fromFeed bool) {
 		u = strings.TrimSpace(u)
 		if u == "" || seen[u] {
 			return
@@ -182,16 +191,17 @@ func collect(feedsFile, urlsFile string, since time.Duration) ([]string, error) 
 			return
 		}
 		seen[u] = true
-		out = append(out, u)
+		out = append(out, seedPage{url: u, fromFeed: fromFeed})
 	}
 
+	// The URL list goes first: a page that a feed names too stays the user's own.
 	if urlsFile != "" {
 		lines, err := readLines(urlsFile)
 		if err != nil {
 			return nil, err
 		}
 		for _, l := range lines {
-			add(l)
+			add(l, false)
 		}
 	}
 
@@ -208,7 +218,7 @@ func collect(feedsFile, urlsFile string, since time.Duration) ([]string, error) 
 				continue
 			}
 			for _, l := range links {
-				add(l)
+				add(l, true)
 			}
 		}
 	}
