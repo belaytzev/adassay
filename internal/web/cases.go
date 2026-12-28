@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"net/http"
+	"time"
 
 	"adassay.com/internal/core"
 )
@@ -34,7 +35,9 @@ func newCases(a *Analyzer) map[string]demoCase {
 		if err != nil {
 			panic(err)
 		}
-		fixture := &Analyzer{Cfg: a.Cfg, Fetch: func(context.Context, string) ([]byte, error) { return page, nil }}
+		// A slow start must not leave a case failed until the next restart, so
+		// workTimeout does not apply to pages the binary itself carries.
+		fixture := &Analyzer{Cfg: a.Cfg, work: time.Hour, Fetch: func(context.Context, string) ([]byte, error) { return page, nil }}
 		res, err := fixture.Analyze(context.Background(), pageURL)
 		code := ""
 		if err != nil {

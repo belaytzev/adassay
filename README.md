@@ -477,8 +477,7 @@ holds memory, and a per-address limit does not bound how many addresses there ar
 
 An analysis has 30 seconds in all: 20 for the fetch, as in the CLI, and 10 for the work after it,
 which the CLI does not limit. Past either it is answered as a page that could not be read. A
-client that disconnects ends its analysis and frees the slot. Both take effect between steps: the
-article search inside go-readability runs to its end, and the slot stays taken until then.
+client that disconnects ends its analysis.
 
 To host it:
 

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -239,7 +240,12 @@ func handleAnalyze(w http.ResponseWriter, r *http.Request, a *Analyzer, lim *lim
 	// Taken after the cache lookup: a hit only re-renders an entry bounded by
 	// maxEntryBytes, which is not what the slot is guarding against.
 	if refused := running.take(ip); refused != "" {
-		w.Header().Set("Retry-After", "1")
+		retry := time.Second
+		if refused == "rate_limited" {
+			// The analysis this address already runs may take all of its time.
+			retry = analyzeTimeout
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())))
 		write(w, core.Result{}, refused)
 		return
 	}

@@ -137,8 +137,8 @@ func TestAnalyzeRouteRejectsWrongMethod(t *testing.T) {
 	}
 }
 
-// The decoder is fed through MaxBytesReader, so a body that never ends cannot
-// be streamed into it while the caller's burst is still unspent.
+// The handler reads the whole body before it parses it, so MaxBytesReader is
+// what keeps a body that never ends out of memory.
 func TestAnalyzeRouteRefusesAnOversizeBody(t *testing.T) {
 	mux := testMux(t, func(context.Context, string) ([]byte, error) { t.Error("fetched on an oversize body"); return nil, nil })
 	// A fixed 64 KiB, not maxRequestBody: a limit raised to swallow this is as
@@ -320,8 +320,8 @@ func TestOneAddressRunsOneAnalysis(t *testing.T) {
 	if second.Code != http.StatusTooManyRequests || !strings.Contains(second.Body.String(), `"rate_limited"`) {
 		t.Errorf("second analysis from one address = %d %s, want 429 and rate_limited", second.Code, second.Body)
 	}
-	if second.Header().Get("Retry-After") == "" {
-		t.Error("no Retry-After on a refusal")
+	if got := second.Header().Get("Retry-After"); got != "30" {
+		t.Errorf("Retry-After = %q, want the 30 seconds the running analysis may take", got)
 	}
 	if other := analyzeFrom(mux, "[2001:db8:1::1]:1", "https://example.com/other"); other.Code != http.StatusOK {
 		t.Errorf("another address = %d, want 200", other.Code)
@@ -390,6 +390,33 @@ func TestAClientThatLeavesFreesItsSlot(t *testing.T) {
 				t.Errorf("the next analysis from this address = %d, want 200", resp.StatusCode)
 			}
 		})
+	}
+}
+
+// Serve's ReadTimeout is shorter than an analysis may take. It bounds the read
+// of the request, and must not cancel the context of a client still waiting.
+func TestAnalysisOutlivesTheReadTimeout(t *testing.T) {
+	const readTimeout = 200 * time.Millisecond
+	mux := testMux(t, func(ctx context.Context, _ string) ([]byte, error) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(4 * readTimeout):
+			return corpus(t, "promo_listicle.html"), nil
+		}
+	})
+	srv := httptest.NewUnstartedServer(mux)
+	srv.Config.ReadTimeout = readTimeout
+	srv.Start()
+	defer srv.Close()
+
+	resp, err := http.Post(srv.URL+"/api/analyze", "application/json", strings.NewReader(`{"url":"https://example.com/slow"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("status = %d, want 200", resp.StatusCode)
 	}
 }
 
