@@ -27,6 +27,24 @@ func TestUnregisteredInstallCannotWrite(t *testing.T) {
 	}
 }
 
+func TestDatabaseErrorIsNotAnUnknownInstall(t *testing.T) {
+	st := newTestStore(t)
+	mux := testMux(st)
+	st.Close()
+	entry := core.SubmitEntry{Hash: strings.Repeat("a", 64), Verdict: core.Drop, Source: core.SourceRules}
+	if code := submitAs(t, mux, testClient, "", "", entry); code != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500: a 401 tells a registered client to register again", code)
+	}
+}
+
+func TestNewDatabaseKeepsTheColumnV02Reads(t *testing.T) {
+	st := newTestStore(t)
+	var n int
+	if err := st.conn().QueryRow(`SELECT refuted FROM installs WHERE client_id = ?`, testClient).Scan(&n); err != nil {
+		t.Errorf("installs.refuted: %v, want it readable after a rollback", err)
+	}
+}
+
 func TestRegisterIssuesUsableCredentials(t *testing.T) {
 	st := newTestStore(t)
 	w := httptest.NewRecorder()
@@ -75,6 +93,7 @@ func TestFreshInstallCarriesNoWeight(t *testing.T) {
 
 func TestLimiterRefusesNewAddressesWhenFull(t *testing.T) {
 	l := newLimiter(1, 2)
+	stopClock(l)
 	for i := range maxTrackedIPs {
 		if !l.allow(strconv.Itoa(i)) {
 			t.Fatalf("address %d refused while there was room", i)
@@ -374,7 +393,7 @@ func TestChangingTheVerdictDropsPublication(t *testing.T) {
 
 	// Take that weight away. What is left is the seeder's vouch, and it was for
 	// the verdict this one replaced.
-	if _, err := st.conn().Exec(`UPDATE installs SET refuted = 1 WHERE client_id = ?`, challenger); err != nil {
+	if _, err := st.conn().Exec(`UPDATE confirmations SET refuted = 1 WHERE client_id = ?`, challenger); err != nil {
 		t.Fatalf("refuted: %v", err)
 	}
 	if published(t, st, hash) {
