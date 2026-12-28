@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -186,7 +187,7 @@ func goGet(next http.Handler) http.Handler {
 	})
 }
 
-func newMux(a *Analyzer) http.Handler {
+func newMux(a *Analyzer, trusted []netip.Prefix) http.Handler {
 	mux := http.NewServeMux()
 	lim, c, cases := newLimiter(), newCache(), newCases(a)
 	running := newSlots()
@@ -201,7 +202,7 @@ func newMux(a *Analyzer) http.Handler {
 	}
 	mux.HandleFunc("GET /report", serveRendered("report.html"))
 	mux.HandleFunc("POST /api/analyze", func(w http.ResponseWriter, r *http.Request) {
-		handleAnalyze(w, r, a, lim, c, running)
+		handleAnalyze(w, r, clientIP(r, trusted), a, lim, c, running)
 	})
 	mux.HandleFunc("GET /api/case/{slug}", func(w http.ResponseWriter, r *http.Request) {
 		handleCase(w, r, cases)
@@ -212,8 +213,7 @@ func newMux(a *Analyzer) http.Handler {
 	return goGet(mux)
 }
 
-func handleAnalyze(w http.ResponseWriter, r *http.Request, a *Analyzer, lim *limiter, c *cache, running *slots) {
-	ip := clientIP(r)
+func handleAnalyze(w http.ResponseWriter, r *http.Request, ip string, a *Analyzer, lim *limiter, c *cache, running *slots) {
 	if !lim.allow(ip) {
 		// One token returns a second later; asking for a minute would be a lie.
 		w.Header().Set("Retry-After", "1")
@@ -304,7 +304,8 @@ func (l *limiter) prune() {
 	}
 }
 
-func clientIP(r *http.Request) string {
+// clientIP is the key of both the rate limiter and the slots.
+func clientIP(r *http.Request, trusted []netip.Prefix) string {
 	host := r.RemoteAddr
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
@@ -313,12 +314,77 @@ func clientIP(r *http.Request) string {
 	if err != nil {
 		return host
 	}
+	if isTrusted(addr, trusted) {
+		if fwd, ok := forwardedFor(r.Header, trusted); ok {
+			addr = fwd
+		}
+	}
 	// One client routinely holds a whole /64, so keying on the full address
 	// would leave the limit free to walk around.
 	if addr = addr.Unmap(); addr.Is6() {
 		return netip.PrefixFrom(addr, 64).Masked().String()
 	}
 	return addr.String()
+}
+
+// forwardedFor reads X-Forwarded-For from the right. Each proxy appends the
+// address it saw, so anything left of the first untrusted one is only the
+// client's claim.
+func forwardedFor(h http.Header, trusted []netip.Prefix) (netip.Addr, bool) {
+	hops := strings.Split(strings.Join(h.Values("X-Forwarded-For"), ","), ",")
+	for _, hop := range slices.Backward(hops) {
+		hop = strings.TrimSpace(hop)
+		addr, err := netip.ParseAddr(hop)
+		if err != nil {
+			// Some proxies write the port too.
+			withPort, err := netip.ParseAddrPort(hop)
+			if err != nil {
+				return netip.Addr{}, false
+			}
+			addr = withPort.Addr()
+		}
+		if !isTrusted(addr, trusted) {
+			return addr, true
+		}
+	}
+	return netip.Addr{}, false
+}
+
+func isTrusted(addr netip.Addr, trusted []netip.Prefix) bool {
+	// Prefix.Contains is false for any address with a zone, and a link-local
+	// peer always has one.
+	addr = addr.Unmap().WithZone("")
+	return slices.ContainsFunc(trusted, func(p netip.Prefix) bool { return p.Contains(addr) })
+}
+
+func parseProxies(list string) ([]netip.Prefix, error) {
+	var trusted []netip.Prefix
+	for field := range strings.SplitSeq(list, ",") {
+		field = strings.TrimSpace(field)
+		if field == "" {
+			continue
+		}
+		p, err := netip.ParsePrefix(field)
+		if err != nil {
+			addr, err := netip.ParseAddr(field)
+			if err != nil {
+				return nil, fmt.Errorf("adassay: web: trusted proxy %q is neither an address nor a CIDR", field)
+			}
+			if addr.Zone() != "" {
+				return nil, fmt.Errorf("adassay: web: trusted proxy %q has a zone, list the address without it", field)
+			}
+			p = netip.PrefixFrom(addr, addr.BitLen())
+		}
+		// isTrusted compares unmapped addresses.
+		if p.Addr().Is4In6() {
+			if p.Bits() < 96 {
+				return nil, fmt.Errorf("adassay: web: trusted proxy %q is wider than IPv4, list an IPv4 CIDR", field)
+			}
+			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+		}
+		trusted = append(trusted, p)
+	}
+	return trusted, nil
 }
 
 type entry struct {
@@ -395,10 +461,17 @@ func (c *cache) expire() {
 	}
 }
 
-func Serve(addr string, cfg *config.Config) error {
+// EnvTrusted names the environment variable behind --trusted-proxies.
+const EnvTrusted = "ADASSAY_TRUSTED_PROXIES"
+
+func Serve(addr, trustedProxies string, cfg *config.Config) error {
+	trusted, err := parseProxies(trustedProxies)
+	if err != nil {
+		return err
+	}
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           newMux(&Analyzer{Cfg: cfg}),
+		Handler:           newMux(&Analyzer{Cfg: cfg}, trusted),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		// Above analyzeTimeout (30s), with room for the article search that
