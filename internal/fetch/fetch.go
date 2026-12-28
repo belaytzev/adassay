@@ -116,8 +116,9 @@ func refusePublic(target netip.AddrPort) error {
 	return nil
 }
 
-// The hook runs after DNS resolution and on every redirect hop, so a name that
-// resolves inward is refused just as a literal address is.
+// The hook runs after DNS resolution on every new connection, so a name that
+// resolves inward is refused just as a literal address is. A pooled connection
+// is reused without it, so different rules must not share a transport.
 func newTransport(refuse func(netip.AddrPort) error) *http.Transport {
 	return &http.Transport{
 		IdleConnTimeout: 90 * time.Second,
@@ -135,22 +136,21 @@ func newTransport(refuse func(netip.AddrPort) error) *http.Transport {
 }
 
 // hops follows one Get: once a hop is served from outside loopback, later hops
-// may not go back in. The transports are separate because a pooled connection
-// is reused without a dial, and so without the guard.
+// may not reach loopback.
 type hops struct {
 	direct, redirected http.RoundTripper
-	leftLoopback       bool
+	servedFromOutside  bool
 }
 
 func (h *hops) RoundTrip(req *http.Request) (*http.Response, error) {
 	transport := h.direct
-	if h.leftLoopback {
+	if h.servedFromOutside {
 		transport = h.redirected
 	}
 	ctx := httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
 		GotConn: func(info httptrace.GotConnInfo) {
 			if peer, ok := info.Conn.RemoteAddr().(*net.TCPAddr); !ok || !peer.IP.IsLoopback() {
-				h.leftLoopback = true
+				h.servedFromOutside = true
 			}
 		},
 	})

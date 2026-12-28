@@ -26,6 +26,10 @@ func publicPage(t *testing.T, transport *http.Transport, target string) string {
 	t.Cleanup(srv.Close)
 
 	dial := transport.DialContext
+	t.Cleanup(func() {
+		transport.CloseIdleConnections()
+		transport.DialContext = dial
+	})
 	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if addr != "public.example:80" {
 			return dial(ctx, network, addr)
@@ -54,20 +58,15 @@ func TestRedirectFromPublicPageToLoopbackIsRefused(t *testing.T) {
 	byIP, byName, hits := localService(t)
 	for name, target := range map[string]string{"by IP": byIP, "by name": byName} {
 		t.Run(name, func(t *testing.T) {
-			first, later := newTransport(refuse), newTransport(refuseLoopback)
-			page := publicPage(t, first, target)
-			fetch := func(pageURL string) error {
-				_, err := get(&http.Client{Transport: &hops{direct: first, redirected: later}}, pageURL)
-				return err
-			}
+			page := publicPage(t, direct, target)
 
 			// Leaves an idle connection to the service, which needs no dial to reuse.
-			if err := fetch(target); err != nil {
+			if _, err := Get(target); err != nil {
 				t.Fatalf("direct loopback URL: %v", err)
 			}
 			before := hits.Load()
 
-			err := fetch(page)
+			_, err := Get(page)
 			if err == nil {
 				t.Fatal("a redirect from a public page to loopback was followed")
 			}
