@@ -461,9 +461,10 @@ switches between the page as a reader sees it and the markdown an agent actually
 go run ./cmd/adassay-web        # then open http://localhost:8080
 ```
 
-Settings: `--addr` (default `:8080`) and `--config` for a rules override. The page, its
-stylesheet, its fonts and the two case fixtures are embedded in the binary — no build step, no
-node_modules, and no external request on load.
+Settings: `--addr` (default `:8080`), `--config` for a rules override, and `--trusted-proxies` /
+`ADASSAY_TRUSTED_PROXIES`, empty by default and described below. The page, its stylesheet, its
+fonts and the two case fixtures are embedded in the binary — no build step, no node_modules, and
+no external request on load.
 
 It runs `fetch → extract → pipeline` with the cache, the shared database and the judge all
 switched off, so it opens no database file and sends nothing anywhere: L1 and L2 only. Fetching
@@ -472,11 +473,17 @@ hosted instance cannot be pointed at its own network, and only the default http 
 are dialled, on every redirect hop and not just on the address you type. `/api/analyze` is rate
 limited at one request a second, burst five, keyed on the address it arrives from — on the whole
 /64 for IPv6, since one client routinely holds one — and holds recent results in memory for five
-minutes. The same address runs one analysis at a time, and a second one is answered with 429. No
-forwarded-IP header is believed, so behind a tunnel or a reverse proxy every visitor shares one
-bucket and one running analysis: put the limit in front of it if you host it publicly. Four
+minutes. The same address runs one analysis at a time, and a second one is answered with 429. Four
 analyses run at once at most, and the fifth is answered with 503 rather than queued — parsing
 holds memory, and a per-address limit does not bound how many addresses there are.
+
+Behind a tunnel or a reverse proxy every request arrives from the proxy, so by default all
+visitors share one bucket and one running analysis. List the proxy's addresses or CIDRs,
+comma-separated, in `--trusted-proxies` / `ADASSAY_TRUSTED_PROXIES`, and both limits use the
+visitor's address from `X-Forwarded-For` instead: the rightmost one that is not itself a trusted
+proxy. The proxy has to append the address it sees to that header, or overwrite the header with
+it. From any other peer the header is ignored. When it is missing or unreadable, the proxy's own
+address counts. An entry that is neither an address nor a CIDR stops the start.
 
 An analysis has 30 seconds in all: 20 for the fetch, as in the CLI, and 10 for the work after it,
 which the CLI does not limit. Past either it is answered as a page that could not be read. A

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -39,7 +40,16 @@ func post(t *testing.T, mux http.Handler, body string) (*httptest.ResponseRecord
 
 func testMux(t *testing.T, get func(context.Context, string) ([]byte, error)) http.Handler {
 	t.Helper()
-	return newMux(&Analyzer{Cfg: testConfig(t), Fetch: get})
+	return testMuxBehind(t, "", get)
+}
+
+func testMuxBehind(t *testing.T, proxies string, get func(context.Context, string) ([]byte, error)) http.Handler {
+	t.Helper()
+	trusted, err := parseProxies(proxies)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newMux(&Analyzer{Cfg: testConfig(t), Fetch: get}, trusted)
 }
 
 func TestAnalyzeRoute(t *testing.T) {
@@ -292,9 +302,12 @@ func TestAnalyzeRouteRefusesWhenEverySlotIsBusy(t *testing.T) {
 	}
 }
 
-func analyzeFrom(mux http.Handler, remote, url string) *httptest.ResponseRecorder {
+func analyzeFrom(mux http.Handler, remote, url string, forwarded ...string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest("POST", "/api/analyze", strings.NewReader(fmt.Sprintf(`{"url":%q}`, url)))
 	r.RemoteAddr = remote
+	for _, f := range forwarded {
+		r.Header.Add("X-Forwarded-For", f)
+	}
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, r)
 	return w
@@ -469,7 +482,7 @@ func TestClientIPGroupsIPv6ByPrefix(t *testing.T) {
 	req := func(remote string) string {
 		r := httptest.NewRequest("POST", "/api/analyze", nil)
 		r.RemoteAddr = remote
-		return clientIP(r)
+		return clientIP(r, nil)
 	}
 	if a, b := req("[2001:db8::1]:443"), req("[2001:db8::dead:beef]:443"); a != b {
 		t.Errorf("same /64 keyed apart: %q vs %q", a, b)
@@ -479,6 +492,129 @@ func TestClientIPGroupsIPv6ByPrefix(t *testing.T) {
 	}
 	if got := req("192.0.2.9:1234"); got != "192.0.2.9" {
 		t.Errorf("clientIP = %q, want %q", got, "192.0.2.9")
+	}
+}
+
+// Two visitors reach the demo through one peer. Whether they share the limits
+// is decided by whether that peer is a trusted proxy.
+func TestForwardedVisitorsShareLimitsUnlessTheProxyIsTrusted(t *testing.T) {
+	const peer, first, second = "192.0.2.10:1234", "203.0.113.1", "203.0.113.2"
+	cases := []struct {
+		name    string
+		proxies string
+		want    int
+	}{
+		{"behind a trusted proxy", "192.0.2.0/24", http.StatusOK},
+		{"behind a peer that is not trusted", "192.0.2.99", http.StatusTooManyRequests},
+		{"with no trusted proxy configured", "", http.StatusTooManyRequests},
+	}
+	for _, c := range cases {
+		t.Run(c.name+", rate limit", func(t *testing.T) {
+			// Fake time: on a slow machine the bucket would refill mid-test.
+			synctest.Test(t, func(t *testing.T) {
+				mux := testMuxBehind(t, c.proxies, func(context.Context, string) ([]byte, error) { return corpus(t, "promo_listicle.html"), nil })
+				url := func(i int) string { return fmt.Sprintf("https://example.com/p%d", i) }
+				for i := range analyzeBurst {
+					if w := analyzeFrom(mux, peer, url(i), first); w.Code != http.StatusOK {
+						t.Fatalf("request %d = %d, want 200", i, w.Code)
+					}
+				}
+				if w := analyzeFrom(mux, peer, url(analyzeBurst), first); w.Code != http.StatusTooManyRequests {
+					t.Errorf("first visitor past the burst = %d, want 429", w.Code)
+				}
+				if w := analyzeFrom(mux, peer, url(analyzeBurst), second); w.Code != c.want {
+					t.Errorf("second visitor = %d, want %d", w.Code, c.want)
+				}
+			})
+		})
+
+		t.Run(c.name+", slot", func(t *testing.T) {
+			page := corpus(t, "promo_listicle.html")
+			release, entered := make(chan struct{}), make(chan struct{}, 1)
+			mux := testMuxBehind(t, c.proxies, func(_ context.Context, url string) ([]byte, error) {
+				if strings.HasSuffix(url, "/slow") {
+					entered <- struct{}{}
+					<-release
+				}
+				return page, nil
+			})
+			done := make(chan int)
+			go func() { done <- analyzeFrom(mux, peer, "https://example.com/slow", first).Code }()
+			<-entered
+
+			if w := analyzeFrom(mux, peer, "https://example.com/again", first); w.Code != http.StatusTooManyRequests {
+				t.Errorf("first visitor's second analysis = %d, want 429", w.Code)
+			}
+			if w := analyzeFrom(mux, peer, "https://example.com/other", second); w.Code != c.want {
+				t.Errorf("second visitor = %d, want %d", w.Code, c.want)
+			}
+			close(release)
+			if code := <-done; code != http.StatusOK {
+				t.Errorf("the running analysis = %d, want 200", code)
+			}
+		})
+	}
+}
+
+func TestClientIPReadsForwardedForFromTheRight(t *testing.T) {
+	trusted, err := parseProxies("192.0.2.0/24, 2001:db8:f::1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const proxy = "192.0.2.10"
+	cases := []struct {
+		name      string
+		remote    string
+		forwarded []string
+		want      string
+	}{
+		{"one address", proxy, []string{"203.0.113.1"}, "203.0.113.1"},
+		{"an address the client put in front", proxy, []string{"198.51.100.9, 203.0.113.1"}, "203.0.113.1"},
+		{"garbage the client put in front", proxy, []string{"nonsense, 203.0.113.1"}, "203.0.113.1"},
+		{"a chain of trusted proxies", proxy, []string{"203.0.113.1, 192.0.2.11"}, "203.0.113.1"},
+		{"a header split over two lines", proxy, []string{"198.51.100.9", "203.0.113.1"}, "203.0.113.1"},
+		{"a visitor on IPv6 is keyed by /64", proxy, []string{"2001:db8:1::5"}, "2001:db8:1::/64"},
+		{"a mapped IPv4 visitor", proxy, []string{"::ffff:203.0.113.1"}, "203.0.113.1"},
+		{"a proxy on a mapped IPv4 address", "::ffff:192.0.2.10", []string{"203.0.113.1"}, "203.0.113.1"},
+		{"a proxy on IPv6", "2001:db8:f::1", []string{"203.0.113.1"}, "203.0.113.1"},
+		{"no header", proxy, nil, proxy},
+		{"an empty header", proxy, []string{""}, proxy},
+		{"only trusted addresses", proxy, []string{"192.0.2.11"}, proxy},
+		{"garbage from the proxy", proxy, []string{"203.0.113.1, unknown"}, proxy},
+		{"a peer that is not trusted", "198.51.100.7", []string{"203.0.113.1"}, "198.51.100.7"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := httptest.NewRequest("POST", "/api/analyze", nil)
+			r.RemoteAddr = net.JoinHostPort(c.remote, "1234")
+			for _, f := range c.forwarded {
+				r.Header.Add("X-Forwarded-For", f)
+			}
+			if got := clientIP(r, trusted); got != c.want {
+				t.Errorf("clientIP = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestParseProxies(t *testing.T) {
+	for _, list := range []string{"", " ", ","} {
+		if got, err := parseProxies(list); err != nil || len(got) != 0 {
+			t.Errorf("parseProxies(%q) = %v, %v, want none", list, got, err)
+		}
+	}
+	got, err := parseProxies(" 192.0.2.7 , 2001:db8::/32 ,")
+	if err != nil || len(got) != 2 {
+		t.Errorf("parseProxies = %v, %v, want two prefixes", got, err)
+	}
+}
+
+// A proxy dropped from the list in silence would put every visitor back into
+// one bucket, so a bad entry stops the start instead.
+func TestServeRefusesABadProxyList(t *testing.T) {
+	err := Serve("127.0.0.1:0", "192.0.2.7, tunnel.example", testConfig(t))
+	if err == nil || !strings.Contains(err.Error(), "tunnel.example") {
+		t.Errorf("Serve = %v, want an error that names the bad entry", err)
 	}
 }
 
