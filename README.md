@@ -123,6 +123,9 @@ network.
 
 Point the agent at `fetch_clean` instead of a plain fetch tool. That is the whole integration.
 
+Like the CLI, it fetches a localhost URL you give it, but refuses private addresses and any
+redirect from an outside page to localhost.
+
 ---
 
 ## ✨ What it actually does
@@ -469,10 +472,15 @@ hosted instance cannot be pointed at its own network, and only the default http 
 are dialled, on every redirect hop and not just on the address you type. `/api/analyze` is rate
 limited at one request a second, burst five, keyed on the address it arrives from — on the whole
 /64 for IPv6, since one client routinely holds one — and holds recent results in memory for five
-minutes. No forwarded-IP header is believed, so behind a tunnel or a reverse proxy every visitor
-shares one bucket: put the limit in front of it if you host it publicly. Four analyses run at
-once at most, and the fifth is answered with 503 rather than queued — parsing holds memory, and
-a per-address limit does not bound how many addresses there are.
+minutes. The same address runs one analysis at a time, and a second one is answered with 429. No
+forwarded-IP header is believed, so behind a tunnel or a reverse proxy every visitor shares one
+bucket and one running analysis: put the limit in front of it if you host it publicly. Four
+analyses run at once at most, and the fifth is answered with 503 rather than queued — parsing
+holds memory, and a per-address limit does not bound how many addresses there are.
+
+An analysis has 30 seconds in all: 20 for the fetch, as in the CLI, and 10 for the work after it,
+which the CLI does not limit. Past either it is answered as a page that could not be read. A
+client that disconnects ends its analysis. Either way, a step already running may finish first.
 
 To host it:
 
@@ -491,8 +499,8 @@ deliberately. A single image would tie the two together, so a change of wording 
 database. Both binaries link sqlite either way, since the pipeline depends on the record type, so
 splitting them saves about a megabyte and that is not the reason for it.
 
-Run one replica. The rate limiter and the result cache both live in the process, so a second pod
-doubles the allowance and halves the cache hit rate. The image is stateless and needs no
+Run one replica. The rate limiter, the count of running analyses and the result cache all live in
+the process, so a second pod doubles both allowances and halves the cache hit rate. The image is stateless and needs no
 volume; a Deployment with a readiness probe on `/healthz` is the whole manifest.
 
 </details>

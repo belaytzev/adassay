@@ -2,7 +2,9 @@ package extract
 
 import (
 	"bytes"
+	"context"
 	"fmt"
+	"io"
 	"net/url"
 	"strings"
 
@@ -14,7 +16,10 @@ import (
 	"adassay.com/internal/core"
 )
 
-func Extract(page []byte, pageURL string, cfg config.L1) (core.Result, error) {
+// Readability takes no context, so a done ctx is noticed on either side of its
+// article search but not inside it. Extract waits for that search to end: a
+// caller that counts running extractions counts the memory they hold.
+func Extract(ctx context.Context, page []byte, pageURL string, cfg config.L1) (core.Result, error) {
 	type l1 struct {
 		findings []core.Finding
 		links    map[string]keyLinks
@@ -24,14 +29,14 @@ func Extract(page []byte, pageURL string, cfg config.L1) (core.Result, error) {
 	}
 	done := make(chan l1, 1)
 	go func() {
-		doc, err := html.Parse(bytes.NewReader(page))
+		doc, err := html.Parse(ctxReader{ctx, bytes.NewReader(page)})
 		if err != nil {
 			done <- l1{err: err}
 			return
 		}
 		var findings []core.Finding
-		walk(doc, cfg, &findings)
-		links, blocks, visible := rawScan(doc)
+		walk(ctx, doc, cfg, &findings)
+		links, blocks, visible := rawScan(ctx, doc)
 		done <- l1{findings: dedupe(findings), links: links, blocks: blocks, visible: visible}
 	}()
 
@@ -39,9 +44,12 @@ func Extract(page []byte, pageURL string, cfg config.L1) (core.Result, error) {
 	if pageURL != "" {
 		base, _ = url.Parse(pageURL)
 	}
-	art, err := readability.FromReader(bytes.NewReader(page), base)
+	art, err := readability.FromReader(ctxReader{ctx, bytes.NewReader(page)}, base)
 	raw := <-done
 
+	if err := ctx.Err(); err != nil {
+		return core.Result{}, fmt.Errorf("extract: %w", err)
+	}
 	if err != nil {
 		return core.Result{}, fmt.Errorf("extract: %w", err)
 	}
@@ -49,7 +57,12 @@ func Extract(page []byte, pageURL string, cfg config.L1) (core.Result, error) {
 		return core.Result{}, fmt.Errorf("extract: l1: %w", raw.err)
 	}
 
-	segs := splice(segment(art.Node, raw.links), raw.blocks)
+	segs := segment(ctx, art.Node, raw.links)
+	// The walks stop early on a done ctx, and half a page must not pass for one.
+	if err := ctx.Err(); err != nil {
+		return core.Result{}, fmt.Errorf("extract: %w", err)
+	}
+	segs = splice(segs, raw.blocks)
 	texts := make([]string, len(segs))
 	for i, s := range segs {
 		texts[i] = s.Text
@@ -64,6 +77,19 @@ func Extract(page []byte, pageURL string, cfg config.L1) (core.Result, error) {
 		Visible:  raw.visible,
 		Thin:     thin(page, text, raw.visible),
 	}, nil
+}
+
+// ctxReader fails the parse that reads from it once ctx is done.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 const (
@@ -93,12 +119,15 @@ type block struct {
 	links []core.Link
 }
 
-func rawScan(root *html.Node) (map[string]keyLinks, []block, int) {
+func rawScan(ctx context.Context, root *html.Node) (map[string]keyLinks, []block, int) {
 	idx := map[string]keyLinks{}
 	var blocks []block
 	visible := 0
 	var rec func(*html.Node)
 	rec = func(n *html.Node) {
+		if ctx.Err() != nil {
+			return
+		}
 		if n.Type == html.TextNode {
 			visible += len([]rune(collapse(n.Data)))
 			return
@@ -239,17 +268,20 @@ type segmenter struct {
 	raw     map[string]keyLinks
 }
 
-func segment(root *html.Node, raw map[string]keyLinks) []core.Segment {
+func segment(ctx context.Context, root *html.Node, raw map[string]keyLinks) []core.Segment {
 	if root == nil {
 		return nil
 	}
 	s := &segmenter{raw: raw}
-	s.walk(root)
+	s.walk(ctx, root)
 	s.emit("", nil)
 	return s.out
 }
 
-func (s *segmenter) walk(n *html.Node) {
+func (s *segmenter) walk(ctx context.Context, n *html.Node) {
+	if ctx.Err() != nil {
+		return
+	}
 	if n.Type == html.ElementNode {
 		switch {
 		case n.Data == "script" || n.Data == "style", classify(n) != "":
@@ -268,7 +300,7 @@ func (s *segmenter) walk(n *html.Node) {
 		}
 	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		s.walk(c)
+		s.walk(ctx, c)
 	}
 }
 

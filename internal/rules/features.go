@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"context"
 	"net/url"
 	"regexp"
 	"slices"
@@ -12,38 +13,46 @@ import (
 	"adassay.com/internal/core"
 )
 
-func Detect(seg core.Segment, doc Doc, p config.Patterns) []string {
+func Detect(ctx context.Context, seg core.Segment, doc Doc, p config.Patterns) ([]string, error) {
 	sponsored := core.Sponsored(seg.Links)
 	fired := map[string]bool{
 		config.FeatureRelSponsored: sponsored && !prose(seg),
-		config.FeaturePromoCode:    promoCode(seg.Text, p.PromoWords),
-		config.FeatureAffiliate:    affiliate(seg.Links, p) || sponsored && prose(seg),
-		config.FeatureDisclaimer:   matchesAny(seg.Text, p.Disclaimers) && !label(seg.Text, p.Disclaimers) && !menu(seg),
-		config.FeatureCTAUrgency:   matchesAny(seg.Text, p.CTAWords) && matchesAny(seg.Text, p.UrgencyWords),
+		config.FeaturePromoCode:    promoCode(ctx, seg.Text, p.PromoWords),
+		config.FeatureAffiliate:    affiliate(ctx, seg.Links, p) || sponsored && prose(seg),
+		config.FeatureDisclaimer:   matchesAny(ctx, seg.Text, p.Disclaimers) && !label(seg.Text, p.Disclaimers) && !menu(seg),
+		config.FeatureCTAUrgency:   matchesAny(ctx, seg.Text, p.CTAWords) && matchesAny(ctx, seg.Text, p.UrgencyWords),
 	}
 	fired[config.FeatureBrandDensity] = corroborated(fired) && brandDensity(seg.Text, doc)
 	fired[config.FeatureShopButton] = fired[config.FeatureAffiliate] && menu(seg) && shopLabel(seg.Text, p.ShopLabels)
+	// The matchers stop early on a done ctx and report no match, so what fired
+	// is worth nothing past this point.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var out []string
 	for _, f := range config.Features {
 		if fired[f] {
 			out = append(out, f)
 		}
 	}
-	return out
+	return out, nil
 }
 
 type Doc struct {
 	brand map[string]int
 }
 
-func NewDoc(segs []core.Segment) Doc {
+func NewDoc(ctx context.Context, segs []core.Segment) (Doc, error) {
 	d := Doc{brand: make(map[string]int)}
 	for _, s := range segs {
+		if err := ctx.Err(); err != nil {
+			return Doc{}, err
+		}
 		for b := range brands(s.Text) {
 			d.brand[b]++
 		}
 	}
-	return d
+	return d, nil
 }
 
 var brandToken = regexp.MustCompile(`\p{Lu}[\p{L}\p{Nd}]{2,}`)
@@ -93,11 +102,17 @@ var codeToken = regexp.MustCompile(`[\p{Lu}\p{Nd}]{4,20}`)
 
 const codeWindow = 60
 
-func promoCode(text string, words []string) bool {
+func promoCode(ctx context.Context, text string, words []string) bool {
 	for _, w := range words {
+		if ctx.Err() != nil {
+			return false
+		}
 		for i := 0; i+len(w) <= len(text); i++ {
 			if !strings.EqualFold(text[i:i+len(w)], w) || !bounded(text, i, len(w)) {
 				continue
+			}
+			if ctx.Err() != nil {
+				return false
 			}
 			if hasCode(window(text, i, len(w))) {
 				return true
@@ -128,8 +143,11 @@ func window(s string, i, n int) string {
 	return s[lo:hi]
 }
 
-func affiliate(links []core.Link, p config.Patterns) bool {
+func affiliate(ctx context.Context, links []core.Link, p config.Patterns) bool {
 	for _, l := range links {
+		if ctx.Err() != nil {
+			return false
+		}
 		u, err := url.Parse(l.Href)
 		if err != nil {
 			continue
@@ -257,8 +275,11 @@ func prose(seg core.Segment) bool {
 	return float64(linked) < sponsoredShare*float64(len([]rune(seg.Text)))
 }
 
-func matchesAny(text string, patterns []string) bool {
+func matchesAny(ctx context.Context, text string, patterns []string) bool {
 	for _, p := range patterns {
+		if ctx.Err() != nil {
+			return false
+		}
 		for i := 0; i+len(p) <= len(text); i++ {
 			if strings.EqualFold(text[i:i+len(p)], p) && bounded(text, i, len(p)) {
 				return true

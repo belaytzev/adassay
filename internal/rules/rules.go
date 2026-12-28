@@ -1,22 +1,26 @@
 package rules
 
 import (
+	"context"
 	"math"
 
 	"adassay.com/internal/config"
 	"adassay.com/internal/core"
 )
 
-func Apply(seg core.Segment, doc Doc, l2 config.L2) core.Segment {
-	features := Detect(seg, doc, l2.Patterns)
+func Apply(ctx context.Context, seg core.Segment, doc Doc, l2 config.L2) (core.Segment, error) {
+	features, err := Detect(ctx, seg, doc, l2.Patterns)
+	if err != nil {
+		return seg, err
+	}
 	seg.Reasons = features
 	seg.Score = Score(features, l2)
 	if v, ok := Shortcut(features, l2); ok {
 		seg.Verdict = v
-		return seg
+		return seg, nil
 	}
 	seg.Verdict = Classify(seg.Score, l2)
-	return seg
+	return seg, nil
 }
 
 func Score(features []string, l2 config.L2) float64 {

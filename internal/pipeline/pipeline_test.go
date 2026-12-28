@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"errors"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 
 	"adassay.com/internal/config"
 	"adassay.com/internal/core"
+	"adassay.com/internal/rules"
 	"adassay.com/internal/store"
 )
 
@@ -64,11 +66,28 @@ func testConfig(t *testing.T) *config.Config {
 
 func run(t *testing.T, p *Pipeline, segs ...core.Segment) core.Result {
 	t.Helper()
-	res, err := p.Run(core.Result{Segments: segs, Domain: "example.com"})
+	res, err := p.Run(context.Background(), core.Result{Segments: segs, Domain: "example.com"})
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	return res
+}
+
+func TestRunStopsOnADoneContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	ad := core.Segment{ID: "s1", Text: adText, Links: adLinks}
+	cache := newCache()
+	p := &Pipeline{Cfg: testConfig(t), Cache: cache}
+	if _, err := p.Run(ctx, core.Result{Segments: []core.Segment{ad}}); !errors.Is(err, context.Canceled) {
+		t.Errorf("Run: err = %v, want context.Canceled", err)
+	}
+	if _, _, err := p.segment(ctx, ad, rules.Doc{}, 1); !errors.Is(err, context.Canceled) {
+		t.Errorf("segment: err = %v, want context.Canceled", err)
+	}
+	if len(cache.upserts) != 0 {
+		t.Errorf("a stopped run cached %v", cache.upserts)
+	}
 }
 
 func TestCacheHitSkipsRules(t *testing.T) {
@@ -249,12 +268,12 @@ func TestBrokenCacheFallsBackToRules(t *testing.T) {
 	cache.err = errors.New("database is locked")
 	p := &Pipeline{Cfg: testConfig(t), Cache: cache, Log: quiet()}
 
-	if _, err := (&Pipeline{Cfg: testConfig(t), Cache: cache, Log: quiet()}).Run(
+	if _, err := (&Pipeline{Cfg: testConfig(t), Cache: cache, Log: quiet()}).Run(context.Background(),
 		core.Result{Domain: "example.com"}); err == nil {
 		t.Error("a failing domain score must surface as an error")
 	}
 
-	res, err := p.Run(core.Result{Segments: []core.Segment{{ID: "s1", Text: adText, Links: adLinks}}})
+	res, err := p.Run(context.Background(), core.Result{Segments: []core.Segment{{ID: "s1", Text: adText, Links: adLinks}}})
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}

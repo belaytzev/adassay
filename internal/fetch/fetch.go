@@ -1,11 +1,13 @@
 package fetch
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"net/url"
 	"syscall"
@@ -31,16 +33,16 @@ var browserHeaders = map[string]string{
 	"Sec-Fetch-User":            "?1",
 }
 
-func Get(pageURL string) ([]byte, error) {
-	return get(client, pageURL)
+func Get(ctx context.Context, pageURL string) ([]byte, error) {
+	return get(ctx, &http.Client{Timeout: Timeout, Transport: &hops{direct: direct, redirected: redirected}}, pageURL)
 }
 
 // GetPublic is Get for the hosted demo, where localhost is somebody else's machine.
-func GetPublic(pageURL string) ([]byte, error) {
-	return get(publicClient, pageURL)
+func GetPublic(ctx context.Context, pageURL string) ([]byte, error) {
+	return get(ctx, publicClient, pageURL)
 }
 
-func get(client *http.Client, pageURL string) ([]byte, error) {
+func get(ctx context.Context, client *http.Client, pageURL string) ([]byte, error) {
 	u, err := url.Parse(pageURL)
 	if err != nil {
 		return nil, fmt.Errorf("adassay: %w", err)
@@ -48,7 +50,7 @@ func get(client *http.Client, pageURL string) ([]byte, error) {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, fmt.Errorf("adassay: fetch %s: only http and https are fetched", pageURL)
 	}
-	req, err := http.NewRequest(http.MethodGet, pageURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("adassay: %w", err)
 	}
@@ -95,11 +97,15 @@ func refuse(target netip.AddrPort) error {
 	return nil
 }
 
-func refusePublic(target netip.AddrPort) error {
+func refuseLoopback(target netip.AddrPort) error {
 	if ip := target.Addr().Unmap(); ip.IsLoopback() {
 		return fmt.Errorf("adassay: refusing to fetch a private address (%s)", ip)
 	}
-	if err := refuse(target); err != nil {
+	return refuse(target)
+}
+
+func refusePublic(target netip.AddrPort) error {
+	if err := refuseLoopback(target); err != nil {
 		return err
 	}
 	// The port is checked here rather than on the submitted URL because a
@@ -111,28 +117,49 @@ func refusePublic(target netip.AddrPort) error {
 	return nil
 }
 
-// The hook runs after DNS resolution and on every redirect hop, so a name that
-// resolves inward is refused just as a literal address is.
-func newClient(refuse func(netip.AddrPort) error) *http.Client {
-	return &http.Client{
-		Timeout: Timeout,
-		Transport: &http.Transport{
-			IdleConnTimeout: 90 * time.Second,
-			DialContext: (&net.Dialer{
-				Timeout: Timeout,
-				Control: func(_, address string, _ syscall.RawConn) error {
-					addr, err := netip.ParseAddrPort(address)
-					if err != nil {
-						return err
-					}
-					return refuse(addr)
-				},
-			}).DialContext,
-		},
+// The hook runs after DNS resolution on every new connection, so a name that
+// resolves inward is refused just as a literal address is. A pooled connection
+// is reused without it, so different rules must not share a transport.
+func newTransport(refuse func(netip.AddrPort) error) *http.Transport {
+	return &http.Transport{
+		IdleConnTimeout: 90 * time.Second,
+		DialContext: (&net.Dialer{
+			Timeout: Timeout,
+			Control: func(_, address string, _ syscall.RawConn) error {
+				addr, err := netip.ParseAddrPort(address)
+				if err != nil {
+					return err
+				}
+				return refuse(addr)
+			},
+		}).DialContext,
 	}
 }
 
+// hops follows one Get: once a hop is served from outside loopback, later hops
+// may not reach loopback.
+type hops struct {
+	direct, redirected http.RoundTripper
+	servedFromOutside  bool
+}
+
+func (h *hops) RoundTrip(req *http.Request) (*http.Response, error) {
+	transport := h.direct
+	if h.servedFromOutside {
+		transport = h.redirected
+	}
+	ctx := httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		GotConn: func(info httptrace.GotConnInfo) {
+			if peer, ok := info.Conn.RemoteAddr().(*net.TCPAddr); !ok || !peer.IP.IsLoopback() {
+				h.servedFromOutside = true
+			}
+		},
+	})
+	return transport.RoundTrip(req.WithContext(ctx))
+}
+
 var (
-	client       = newClient(refuse)
-	publicClient = newClient(refusePublic)
+	direct       = newTransport(refuse)
+	redirected   = newTransport(refuseLoopback)
+	publicClient = &http.Client{Timeout: Timeout, Transport: newTransport(refusePublic)}
 )

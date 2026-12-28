@@ -57,23 +57,23 @@ func newServer(s *server) *mcp.Server {
 	return srv
 }
 
-func (s *server) fetchClean(_ context.Context, _ *mcp.CallToolRequest, in urlArgs) (*mcp.CallToolResult, report, error) {
+func (s *server) fetchClean(ctx context.Context, _ *mcp.CallToolRequest, in urlArgs) (*mcp.CallToolResult, report, error) {
 	if strings.TrimSpace(in.URL) == "" {
 		return nil, report{}, fmt.Errorf("adassay: url is empty")
 	}
-	page, err := fetch.Get(in.URL)
+	page, err := fetch.Get(ctx, in.URL)
 	if err != nil {
 		return nil, report{}, err
 	}
-	return s.analyze(page, in.URL)
+	return s.analyze(ctx, page, in.URL)
 }
 
-func (s *server) checkText(_ context.Context, _ *mcp.CallToolRequest, in textArgs) (*mcp.CallToolResult, report, error) {
-	return s.analyze(wrap(in.Text), "")
+func (s *server) checkText(ctx context.Context, _ *mcp.CallToolRequest, in textArgs) (*mcp.CallToolResult, report, error) {
+	return s.analyze(ctx, wrap(in.Text), "")
 }
 
-func (s *server) analyze(page []byte, pageURL string) (*mcp.CallToolResult, report, error) {
-	res, err := extract.Extract(page, pageURL, s.cfg.L1)
+func (s *server) analyze(ctx context.Context, page []byte, pageURL string) (*mcp.CallToolResult, report, error) {
+	res, err := extract.Extract(ctx, page, pageURL, s.cfg.L1)
 	if err != nil {
 		return nil, report{}, err
 	}
@@ -82,7 +82,7 @@ func (s *server) analyze(page []byte, pageURL string) (*mcp.CallToolResult, repo
 			return nil, report{}, err
 		}
 	}
-	res, err = (&pipeline.Pipeline{Cfg: s.cfg, Cache: s.db, Judge: s.judge}).Run(res)
+	res, err = (&pipeline.Pipeline{Cfg: s.cfg, Cache: s.db, Judge: s.judge}).Run(ctx, res)
 	if err != nil {
 		return nil, report{}, err
 	}

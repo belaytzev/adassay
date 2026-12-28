@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/xml"
 	"flag"
 	"fmt"
@@ -152,11 +153,11 @@ func seed(args []string, stdout io.Writer) error {
 }
 
 func visit(pageURL string, cfg *config.Config, st *store.Store, p *pipeline.Pipeline) (core.Result, error) {
-	page, err := fetch.Get(pageURL)
+	page, err := fetch.Get(context.Background(), pageURL)
 	if err != nil {
 		return core.Result{}, err
 	}
-	res, err := extract.Extract(page, pageURL, cfg.L1)
+	res, err := extract.Extract(context.Background(), page, pageURL, cfg.L1)
 	if err != nil {
 		return core.Result{}, err
 	}
@@ -165,7 +166,7 @@ func visit(pageURL string, cfg *config.Config, st *store.Store, p *pipeline.Pipe
 			return core.Result{}, err
 		}
 	}
-	return p.Run(res)
+	return p.Run(context.Background(), res)
 }
 
 func collect(feedsFile, urlsFile string, since time.Duration) ([]string, error) {
@@ -215,7 +216,7 @@ func collect(feedsFile, urlsFile string, since time.Duration) ([]string, error) 
 }
 
 func feedLinks(feedURL string, cutoff time.Time) ([]string, error) {
-	body, err := fetch.Get(feedURL)
+	body, err := fetch.Get(context.Background(), feedURL)
 	if err != nil {
 		return nil, err
 	}

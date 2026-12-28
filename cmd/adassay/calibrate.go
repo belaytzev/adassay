@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -165,16 +166,22 @@ func evalCorpus(dir string, cfg *config.Config) (evaluation, error) {
 		if err != nil {
 			return ev, fmt.Errorf("calibrate: %w", err)
 		}
-		res, err := extract.Extract(page, p.URL, cfg.L1)
+		res, err := extract.Extract(context.Background(), page, p.URL, cfg.L1)
 		if err != nil {
 			return ev, fmt.Errorf("calibrate: %s: %w", p.File, err)
 		}
 		matched := make([]bool, len(p.Ads))
 		matchedNative := make([]bool, len(p.Native))
-		doc := rules.NewDoc(res.Segments)
+		doc, err := rules.NewDoc(context.Background(), res.Segments)
+		if err != nil {
+			return ev, fmt.Errorf("calibrate: %s: %w", p.File, err)
+		}
 		for _, seg := range res.Segments {
 			s := scored{page: p.File, id: seg.ID, text: seg.Text}
-			features := rules.Detect(seg, doc, cfg.L2.Patterns)
+			features, err := rules.Detect(context.Background(), seg, doc, cfg.L2.Patterns)
+			if err != nil {
+				return ev, fmt.Errorf("calibrate: %s: %w", p.File, err)
+			}
 			s.features = features
 			s.score = rules.Score(features, cfg.L2)
 			s.forced, s.shortcut = rules.Shortcut(features, cfg.L2)

@@ -17,8 +17,9 @@ const ERRORS = {
   invalid: "That is not an http or https address.",
   failed: "The page could not be read.",
   rate_limited:
-    "Too many pages from this address just now. Wait a second — or install it and read " +
-    "as many as you like, with no limit and no server in the middle.",
+    "Too many pages from this address just now: the demo reads one at a time, and about one a " +
+    "second. Try again when the last one is done — or install it and read as many as you like, " +
+    "with no limit and no server in the middle.",
   busy:
     "The demo is reading as many pages at once as it will hold. Try again in a moment — " +
     "or install it, where the only queue is yours.",

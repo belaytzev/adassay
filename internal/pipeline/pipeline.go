@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"context"
 	"log/slog"
 	"slices"
 
@@ -48,7 +49,7 @@ var priority = map[string]int{
 
 func Outranks(a, b string) bool { return priority[a] > priority[b] }
 
-func (p *Pipeline) Run(res core.Result) (core.Result, error) {
+func (p *Pipeline) Run(ctx context.Context, res core.Result) (core.Result, error) {
 	// Segment ids restart at s1 on every page, so a set carried over from a
 	// previous Run would suppress this one's verdicts by number.
 	p.Adopted = nil
@@ -62,10 +63,16 @@ func (p *Pipeline) Run(res core.Result) (core.Result, error) {
 		score = s
 	}
 	res.SourceScore = score
-	doc := rules.NewDoc(res.Segments)
+	doc, err := rules.NewDoc(ctx, res.Segments)
+	if err != nil {
+		return res, err
+	}
 	var grey []int
 	for i, seg := range res.Segments {
-		decided, settled := p.segment(seg, doc, score)
+		decided, settled, err := p.segment(ctx, seg, doc, score)
+		if err != nil {
+			return res, err
+		}
 		res.Segments[i] = decided
 		if settled {
 			if p.Adopted == nil {
@@ -77,6 +84,9 @@ func (p *Pipeline) Run(res core.Result) (core.Result, error) {
 		if decided.Verdict == core.Flag {
 			grey = append(grey, i)
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return res, err
 	}
 	p.ask(res, grey)
 	return res, nil
@@ -105,18 +115,22 @@ func (p *Pipeline) ask(res core.Result, grey []int) {
 	}
 }
 
-func (p *Pipeline) segment(seg core.Segment, doc rules.Doc, sourceScore float64) (core.Segment, bool) {
+func (p *Pipeline) segment(ctx context.Context, seg core.Segment, doc rules.Doc, sourceScore float64) (core.Segment, bool, error) {
 	hash := store.Hash(seg.Text)
 	cached, hit := p.lookup(hash)
 
 	if hit && !Outranks(core.SourceShared, cached.Source) {
 		seg.Verdict = cached.Verdict
 		seg.Reasons = cached.Reasons
-		return seg, true
+		return seg, true, nil
 	}
 
 	if entry, ok := p.lookupShared(hash); ok {
-		local := p.shift(rules.Apply(seg, doc, p.Cfg.L2), sourceScore)
+		local, err := rules.Apply(ctx, seg, doc, p.Cfg.L2)
+		if err != nil {
+			return seg, false, err
+		}
+		local = p.shift(local, sourceScore)
 		// A flag is the rules handing the segment to the judge, so a judged verdict is its answer, not a dispute.
 		judged := local.Verdict == core.Flag && slices.Contains(entry.Reasons, judge.Reason)
 		if local.Verdict != entry.Verdict && !judged {
@@ -130,16 +144,19 @@ func (p *Pipeline) segment(seg core.Segment, doc rules.Doc, sourceScore float64)
 		seg.Verdict = entry.Verdict
 		seg.Reasons = entry.Reasons
 		p.store(hash, seg, core.SourceShared)
-		return seg, true
+		return seg, true, nil
 	}
 
 	if hit && Outranks(cached.Source, core.SourceRules) {
 		seg.Verdict = cached.Verdict
 		seg.Reasons = cached.Reasons
-		return seg, true
+		return seg, true, nil
 	}
 
-	seg = rules.Apply(seg, doc, p.Cfg.L2)
+	seg, err := rules.Apply(ctx, seg, doc, p.Cfg.L2)
+	if err != nil {
+		return seg, false, err
+	}
 	seg = p.shift(seg, sourceScore)
 
 	if hit && cached.Verdict != seg.Verdict {
@@ -151,7 +168,7 @@ func (p *Pipeline) segment(seg core.Segment, doc rules.Doc, sourceScore float64)
 			"score", seg.Score)
 	}
 	p.remember(hash, seg)
-	return seg, false
+	return seg, false, nil
 }
 
 func (p *Pipeline) shift(seg core.Segment, sourceScore float64) core.Segment {
