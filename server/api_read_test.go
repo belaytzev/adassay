@@ -33,9 +33,9 @@ func newTestStore(t *testing.T) *Store {
 
 // A spent burst refills by the second, and a slow runner takes longer than
 // that to spend it.
-func stopClock(g *guard) {
+func stopClock(l *limiter) {
 	now := time.Now()
-	g.lim.now = func() time.Time { return now }
+	l.now = func() time.Time { return now }
 }
 
 func testMux(st *Store) *http.ServeMux {
@@ -43,7 +43,7 @@ func testMux(st *Store) *http.ServeMux {
 	if err != nil {
 		panic(err)
 	}
-	stopClock(g)
+	stopClock(g.lim)
 	if st.mx == nil {
 		st.mx = &metrics{}
 	}

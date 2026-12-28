@@ -93,6 +93,7 @@ func TestFreshInstallCarriesNoWeight(t *testing.T) {
 
 func TestLimiterRefusesNewAddressesWhenFull(t *testing.T) {
 	l := newLimiter(1, 2)
+	stopClock(l)
 	for i := range maxTrackedIPs {
 		if !l.allow(strconv.Itoa(i)) {
 			t.Fatalf("address %d refused while there was room", i)
