@@ -3,12 +3,117 @@ package fetch
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
+
+type publicConn struct{ net.Conn }
+
+func (publicConn) RemoteAddr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv4(93, 184, 216, 34), Port: 80}
+}
+
+// publicPage makes transport serve the returned URL as a server outside the
+// machine would, with a redirect to target. Other hosts are dialled as before.
+func publicPage(t *testing.T, transport *http.Transport, target string) string {
+	t.Helper()
+	srv := httptest.NewServer(http.RedirectHandler(target, http.StatusFound))
+	t.Cleanup(srv.Close)
+
+	dial := transport.DialContext
+	t.Cleanup(func() {
+		transport.CloseIdleConnections()
+		transport.DialContext = dial
+	})
+	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if addr != "public.example:80" {
+			return dial(ctx, network, addr)
+		}
+		conn, err := (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+		if err != nil {
+			return nil, err
+		}
+		return publicConn{conn}, nil
+	}
+	return "http://public.example/"
+}
+
+func localService(t *testing.T) (byIP, byName string, hits *atomic.Int32) {
+	t.Helper()
+	hits = new(atomic.Int32)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte("local"))
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL, strings.Replace(srv.URL, "127.0.0.1", "localhost", 1), hits
+}
+
+func TestRedirectFromPublicPageToLoopbackIsRefused(t *testing.T) {
+	byIP, byName, hits := localService(t)
+	for name, target := range map[string]string{"by IP": byIP, "by name": byName} {
+		t.Run(name, func(t *testing.T) {
+			page := publicPage(t, direct, target)
+
+			// Leaves an idle connection to the service, which needs no dial to reuse.
+			if _, err := Get(t.Context(), target); err != nil {
+				t.Fatalf("direct loopback URL: %v", err)
+			}
+			before := hits.Load()
+
+			_, err := Get(t.Context(), page)
+			if err == nil {
+				t.Fatal("a redirect from a public page to loopback was followed")
+			}
+			if !strings.Contains(err.Error(), "private address") {
+				t.Errorf("err = %v, want the dialer refusal", err)
+			}
+			if got := hits.Load(); got != before {
+				t.Errorf("the redirect reached the local service %d times", got-before)
+			}
+		})
+	}
+}
+
+func TestDirectLoopbackURLIsFetched(t *testing.T) {
+	byIP, byName, _ := localService(t)
+	redirect := httptest.NewServer(http.RedirectHandler(byName, http.StatusFound))
+	defer redirect.Close()
+
+	cases := map[string]string{"by IP": byIP, "by name": byName, "redirect inside loopback": redirect.URL}
+	for name, target := range cases {
+		t.Run(name, func(t *testing.T) {
+			page, err := Get(t.Context(), target)
+			if err != nil {
+				t.Fatalf("Get(%q): %v", target, err)
+			}
+			if string(page) != "local" {
+				t.Errorf("page = %q, want the local page", page)
+			}
+		})
+	}
+}
+
+func TestPublicFetchRefusesRedirectToLoopback(t *testing.T) {
+	byIP, byName, hits := localService(t)
+	for name, target := range map[string]string{"by IP": byIP, "by name": byName} {
+		t.Run(name, func(t *testing.T) {
+			transport := newTransport(refusePublic)
+			_, err := get(t.Context(), &http.Client{Transport: transport}, publicPage(t, transport, target))
+			if err == nil || !strings.Contains(err.Error(), "private address") {
+				t.Errorf("err = %v, want the dialer refusal", err)
+			}
+		})
+	}
+	if got := hits.Load(); got != 0 {
+		t.Errorf("the redirects reached the local service %d times", got)
+	}
+}
 
 func TestPrivateAndNonHTTPTargetsAreRefused(t *testing.T) {
 	cases := map[string]string{
