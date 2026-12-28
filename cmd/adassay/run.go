@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -70,7 +71,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 		return err
 	}
 
-	res, err := extract.Extract(page, pageURL, cfg.L1)
+	res, err := extract.Extract(context.Background(), page, pageURL, cfg.L1)
 	if err != nil {
 		return err
 	}
@@ -97,7 +98,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	}
 
 	p := &pipeline.Pipeline{Cfg: cfg, Cache: cache, Shared: client, Judge: judge.New(cfg.Judge)}
-	res, err = p.Run(res)
+	res, err = p.Run(context.Background(), res)
 	if err != nil {
 		return err
 	}
@@ -123,7 +124,7 @@ func read(pageURL string, stdin io.Reader) ([]byte, error) {
 		}
 		return page, nil
 	}
-	return fetch.Get(pageURL)
+	return fetch.Get(context.Background(), pageURL)
 }
 
 func write(w io.Writer, res core.Result, asJSON, verbose bool) error {

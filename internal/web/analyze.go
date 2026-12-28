@@ -2,9 +2,11 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
+	"time"
 
 	"adassay.com/internal/config"
 	"adassay.com/internal/core"
@@ -13,9 +15,18 @@ import (
 	"adassay.com/internal/pipeline"
 )
 
+// workTimeout bounds everything after the fetch, whatever the fetch left of
+// analyzeTimeout.
+const (
+	workTimeout    = 10 * time.Second
+	analyzeTimeout = fetch.Timeout + workTimeout
+)
+
 type Analyzer struct {
 	Cfg   *config.Config
-	Fetch func(string) ([]byte, error)
+	Fetch func(context.Context, string) ([]byte, error)
+
+	work time.Duration // workTimeout when zero
 }
 
 // Error carries the code the frontend turns into a sentence.
@@ -35,7 +46,7 @@ func Code(err error) string {
 	return "failed"
 }
 
-func (a *Analyzer) Analyze(pageURL string) (core.Result, error) {
+func (a *Analyzer) Analyze(ctx context.Context, pageURL string) (core.Result, error) {
 	u, err := url.Parse(pageURL)
 	// Hostname rather than Host: "http://:80/" parses with a Host of ":80" and
 	// would reach the transport, which answers with a failure, not an address.
@@ -51,7 +62,7 @@ func (a *Analyzer) Analyze(pageURL string) (core.Result, error) {
 	if get == nil {
 		get = fetch.GetPublic
 	}
-	page, err := get(pageURL)
+	page, err := get(ctx, pageURL)
 	if err != nil {
 		if errors.Is(err, fetch.ErrBlocked) {
 			return core.Result{}, &Error{Code: "blocked", Err: err}
@@ -59,7 +70,14 @@ func (a *Analyzer) Analyze(pageURL string) (core.Result, error) {
 		return core.Result{}, &Error{Code: "failed", Err: err}
 	}
 
-	res, err := extract.Extract(page, pageURL, a.Cfg.L1)
+	work := a.work
+	if work == 0 {
+		work = workTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, work)
+	defer cancel()
+
+	res, err := extract.Extract(ctx, page, pageURL, a.Cfg.L1)
 	if err != nil {
 		return core.Result{}, &Error{Code: "failed", Err: err}
 	}
@@ -67,7 +85,7 @@ func (a *Analyzer) Analyze(pageURL string) (core.Result, error) {
 	// No Cache, no Shared, no Judge: the demo opens no database file and tells
 	// the shared server nothing.
 	p := &pipeline.Pipeline{Cfg: a.Cfg}
-	res, err = p.Run(res)
+	res, err = p.Run(ctx, res)
 	if err != nil {
 		return core.Result{}, &Error{Code: "failed", Err: err}
 	}

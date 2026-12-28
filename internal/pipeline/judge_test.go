@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -32,7 +33,7 @@ func TestJudgeDecidesGreyZone(t *testing.T) {
 	j := &fakeJudge{verdicts: map[string]core.Verdict{"s1": core.Drop}}
 	p := &Pipeline{Cfg: testConfig(t), Cache: cache, Judge: j, Log: quiet()}
 
-	res, err := p.Run(core.Result{
+	res, err := p.Run(context.Background(), core.Result{
 		Title:    "How to pick a grinder",
 		Domain:   "example.com",
 		Segments: []core.Segment{{ID: "s1", Text: greyText}, {ID: "s2", Text: plainText}},

@@ -91,10 +91,10 @@ func TestShortcutBypassesWeights(t *testing.T) {
 	if !ok || v != core.Drop {
 		t.Fatalf("Shortcut = (%v, %v), want (drop, true)", v, ok)
 	}
-	if got := Apply(core.Segment{
+	if got := apply(t, core.Segment{
 		Text:  "Use code SAVE20 at checkout.",
 		Links: []core.Link{{Href: "https://shop.example/x", Rel: "sponsored"}},
-	}, Doc{}, c).Verdict; got != core.Drop {
+	}, c).Verdict; got != core.Drop {
 		t.Fatalf("Apply verdict = %v, want drop", got)
 	}
 }
@@ -111,10 +111,10 @@ func TestShortcutNeedsEveryFeature(t *testing.T) {
 
 func TestApply(t *testing.T) {
 	c := l2(t)
-	clean := Apply(core.Segment{
+	clean := apply(t, core.Segment{
 		Text:  "The compiler rewrites the loop into a single pass over the slice.",
 		Links: []core.Link{{Href: "https://go.dev/doc"}},
-	}, Doc{}, c)
+	}, c)
 	if clean.Verdict != core.Keep {
 		t.Fatalf("clean segment verdict = %v, want keep", clean.Verdict)
 	}
@@ -122,10 +122,10 @@ func TestApply(t *testing.T) {
 		t.Fatalf("clean segment has reasons %v", clean.Reasons)
 	}
 
-	ad := Apply(core.Segment{
+	ad := apply(t, core.Segment{
 		Text:  "На правах рекламы: подписка со скидкой.",
 		Links: []core.Link{{Href: "https://go.skimresources.com/?id=1"}},
-	}, Doc{}, c)
+	}, c)
 	if ad.Verdict != core.Drop {
 		t.Fatalf("ad segment verdict = %v (score %v), want drop", ad.Verdict, ad.Score)
 	}

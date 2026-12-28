@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"embed"
 	"net/http"
 
@@ -33,8 +34,8 @@ func newCases(a *Analyzer) map[string]demoCase {
 		if err != nil {
 			panic(err)
 		}
-		fixture := &Analyzer{Cfg: a.Cfg, Fetch: func(string) ([]byte, error) { return page, nil }}
-		res, err := fixture.Analyze(pageURL)
+		fixture := &Analyzer{Cfg: a.Cfg, Fetch: func(context.Context, string) ([]byte, error) { return page, nil }}
+		res, err := fixture.Analyze(context.Background(), pageURL)
 		code := ""
 		if err != nil {
 			code = Code(err)

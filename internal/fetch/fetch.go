@@ -1,6 +1,7 @@
 package fetch
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -31,16 +32,16 @@ var browserHeaders = map[string]string{
 	"Sec-Fetch-User":            "?1",
 }
 
-func Get(pageURL string) ([]byte, error) {
-	return get(client, pageURL)
+func Get(ctx context.Context, pageURL string) ([]byte, error) {
+	return get(ctx, client, pageURL)
 }
 
 // GetPublic is Get for the hosted demo, where localhost is somebody else's machine.
-func GetPublic(pageURL string) ([]byte, error) {
-	return get(publicClient, pageURL)
+func GetPublic(ctx context.Context, pageURL string) ([]byte, error) {
+	return get(ctx, publicClient, pageURL)
 }
 
-func get(client *http.Client, pageURL string) ([]byte, error) {
+func get(ctx context.Context, client *http.Client, pageURL string) ([]byte, error) {
 	u, err := url.Parse(pageURL)
 	if err != nil {
 		return nil, fmt.Errorf("adassay: %w", err)
@@ -48,7 +49,7 @@ func get(client *http.Client, pageURL string) ([]byte, error) {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, fmt.Errorf("adassay: fetch %s: only http and https are fetched", pageURL)
 	}
-	req, err := http.NewRequest(http.MethodGet, pageURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("adassay: %w", err)
 	}
