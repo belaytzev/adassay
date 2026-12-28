@@ -2,6 +2,7 @@ package extract
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -22,7 +23,7 @@ func sameTextPage(n int) []byte {
 
 func TestRepeatedBlocksGrowLinksLinearly(t *testing.T) {
 	total := func(n int) int {
-		res, err := Extract(sameTextPage(n), "https://example.com/post", testCfg(t))
+		res, err := Extract(context.Background(), sameTextPage(n), "https://example.com/post", testCfg(t))
 		if err != nil {
 			t.Fatalf("Extract: %v", err)
 		}
@@ -63,7 +64,7 @@ func TestRawScanCapsAndDedupesLinksPerKey(t *testing.T) {
 		{"repeats count toward the cap", strings.Repeat("<p>"+link(0)+"</p>", maxKeyLinks) + "<p>" + link(1) + "</p>", []string{"/p/0"}},
 	}
 	for _, c := range cases {
-		idx, _, _ := rawScan(parse(t, "<html><body>"+c.body+"</body></html>"))
+		idx, _, _ := rawScan(context.Background(), parse(t, "<html><body>"+c.body+"</body></html>"))
 		var got []string
 		for _, l := range idx["Buy"].links {
 			got = append(got, l.Href)
@@ -76,8 +77,8 @@ func TestRawScanCapsAndDedupesLinksPerKey(t *testing.T) {
 
 func TestSegmentsShareTheIndexList(t *testing.T) {
 	root := parse(t, `<html><body><p><a href="/a">Buy</a></p><div><a href="/b">Buy</a></div></body></html>`)
-	idx, _, _ := rawScan(root)
-	segs := segment(root, idx)
+	idx, _, _ := rawScan(context.Background(), root)
+	segs := segment(context.Background(), root, idx)
 	if len(segs) != 2 {
 		t.Fatalf("%d segments, want 2", len(segs))
 	}
@@ -91,7 +92,7 @@ func TestSegmentsShareTheIndexList(t *testing.T) {
 func TestSponsoredLinkPastTheCapReachesItsSegment(t *testing.T) {
 	const paid = `<p>Read more in <a href="https://shop.example/paid" rel="sponsored">this review</a>.</p>`
 	page := bytes.Replace(sameTextPage(maxKeyLinks), []byte("</article>"), []byte(paid+"</article>"), 1)
-	res, err := Extract(page, "https://example.com/post", testCfg(t))
+	res, err := Extract(context.Background(), page, "https://example.com/post", testCfg(t))
 	if err != nil {
 		t.Fatalf("Extract: %v", err)
 	}
@@ -109,8 +110,8 @@ func TestBlockOverTheCapKeepsItsLinkShare(t *testing.T) {
 		fmt.Fprintf(&b, `<a href="/p/%d" rel="sponsored">deal</a> `, i)
 	}
 	root := parse(t, "<html><body><p>"+b.String()+"</p></body></html>")
-	idx, _, _ := rawScan(root)
-	segs := segment(root, idx)
+	idx, _, _ := rawScan(context.Background(), root)
+	segs := segment(context.Background(), root, idx)
 	if len(segs) != 1 {
 		t.Fatalf("%d segments, want 1", len(segs))
 	}
@@ -130,8 +131,8 @@ func TestBlockWithoutLinksGetsTheCappedList(t *testing.T) {
 		fmt.Fprintf(&b, `<p><a href="/p/%d">Buy</a></p>`, i)
 	}
 	root := parse(t, "<html><body>"+b.String()+"<p>Buy</p></body></html>")
-	idx, _, _ := rawScan(root)
-	segs := segment(root, idx)
+	idx, _, _ := rawScan(context.Background(), root)
+	segs := segment(context.Background(), root, idx)
 	if len(segs) != maxKeyLinks+2 {
 		t.Fatalf("%d segments, want %d", len(segs), maxKeyLinks+2)
 	}
@@ -142,7 +143,7 @@ func TestBlockWithoutLinksGetsTheCappedList(t *testing.T) {
 
 func TestSegmentDedupesOwnLinks(t *testing.T) {
 	root := parse(t, `<html><body><p><a href="/a">Buy</a> <a href="/a">Buy</a></p></body></html>`)
-	segs := segment(root, nil)
+	segs := segment(context.Background(), root, nil)
 	if len(segs) != 1 || len(segs[0].Links) != 1 {
 		t.Errorf("segments = %+v, want one with one link", segs)
 	}
@@ -155,7 +156,7 @@ func BenchmarkRepeatedBlocks(b *testing.B) {
 		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				res, err := Extract(page, "https://example.com/post", cfg)
+				res, err := Extract(context.Background(), page, "https://example.com/post", cfg)
 				if err != nil {
 					b.Fatal(err)
 				}

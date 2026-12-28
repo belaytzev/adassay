@@ -1,6 +1,8 @@
 package rules
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -21,9 +23,51 @@ func patterns(t *testing.T) config.Patterns {
 	return cfg.L2.Patterns
 }
 
+func detect(t *testing.T, seg core.Segment, doc Doc) []string {
+	t.Helper()
+	got, err := Detect(t.Context(), seg, doc, patterns(t))
+	if err != nil {
+		t.Fatalf("Detect: %v", err)
+	}
+	return got
+}
+
+func apply(t *testing.T, seg core.Segment, l2 config.L2) core.Segment {
+	t.Helper()
+	got, err := Apply(t.Context(), seg, Doc{}, l2)
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	return got
+}
+
+// Every matcher answers "no match" once ctx is done, so an ad that comes back
+// clean instead of as an error is the failure this guards against.
+func TestADoneContextIsAnErrorNotACleanSegment(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	ad := core.Segment{
+		Text:  "Use code SAVE20 at checkout.",
+		Links: []core.Link{{Href: "https://shop.example/x", Rel: "sponsored"}},
+	}
+	if _, err := NewDoc(ctx, []core.Segment{ad}); !errors.Is(err, context.Canceled) {
+		t.Errorf("NewDoc: err = %v, want context.Canceled", err)
+	}
+	if got, err := Detect(ctx, ad, Doc{}, patterns(t)); !errors.Is(err, context.Canceled) {
+		t.Errorf("Detect = %v, %v, want context.Canceled", got, err)
+	}
+	if _, err := Apply(ctx, ad, Doc{}, l2(t)); !errors.Is(err, context.Canceled) {
+		t.Errorf("Apply: err = %v, want context.Canceled", err)
+	}
+	if promoCode(ctx, ad.Text, []string{"code"}) || matchesAny(ctx, ad.Text, []string{"code"}) ||
+		affiliate(ctx, []core.Link{{Href: "https://shop.example/x?tag=blog-20"}}, config.Patterns{}) {
+		t.Error("a matcher kept scanning past a done context")
+	}
+}
+
 func fires(t *testing.T, feature string, seg core.Segment, doc Doc) bool {
 	t.Helper()
-	for _, f := range Detect(seg, doc, patterns(t)) {
+	for _, f := range detect(t, seg, doc) {
 		if f == feature {
 			return true
 		}
@@ -69,7 +113,7 @@ func TestSponsoredProse(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			seg := core.Segment{Text: c.text, Links: []core.Link{{Href: "https://shop.example/x", Rel: "sponsored", Text: c.anchor}}}
-			got := Detect(seg, Doc{}, patterns(t))
+			got := detect(t, seg, Doc{})
 			if len(got) != 1 || got[0] != c.want {
 				t.Errorf("fired %v, want only %s", got, c.want)
 			}
@@ -210,7 +254,10 @@ func TestBrandDensity(t *testing.T) {
 			for i, extra := range c.doc {
 				segs = append(segs, core.Segment{ID: fmt.Sprintf("s%d", i+2), Text: extra})
 			}
-			doc := NewDoc(segs)
+			doc, err := NewDoc(t.Context(), segs)
+			if err != nil {
+				t.Fatalf("NewDoc: %v", err)
+			}
 			if got := fires(t, config.FeatureBrandDensity, segs[0], doc); got != c.want {
 				t.Errorf("%q fired = %v, want %v", c.text, got, c.want)
 			}
@@ -272,7 +319,7 @@ func TestShopButton(t *testing.T) {
 	if err != nil {
 		t.Fatalf("config: %v", err)
 	}
-	if got := Apply(core.Segment{Text: "View Deal", Links: one("View Deal")}, Doc{}, cfg.L2); got.Verdict != core.Drop {
+	if got := apply(t, core.Segment{Text: "View Deal", Links: one("View Deal")}, cfg.L2); got.Verdict != core.Drop {
 		t.Errorf("affiliate View Deal = %v, want drop: it is the grey-zone case the judge was spending calls on", got.Verdict)
 	}
 }
@@ -348,7 +395,7 @@ func TestDetectOrderAndIndependence(t *testing.T) {
 		Text:  "На правах рекламы: используйте промокод SAVE20. Успей купить ShopMax, ShopMax только сегодня со скидкой.",
 		Links: []core.Link{{Href: "https://shop.example/x?tag=blog-20", Rel: "sponsored"}},
 	}
-	got := Detect(seg, Doc{}, patterns(t))
+	got := detect(t, seg, Doc{})
 	// A shop button cannot also be a sentence carrying a disclaimer and a promo code.
 	want := slices.DeleteFunc(slices.Clone(config.Features), func(f string) bool { return f == config.FeatureShopButton })
 	if len(got) != len(want) {
@@ -359,7 +406,7 @@ func TestDetectOrderAndIndependence(t *testing.T) {
 			t.Errorf("Detect[%d] = %q, want %q", i, got[i], want[i])
 		}
 	}
-	if got := Detect(core.Segment{Text: "A plain paragraph about databases."}, Doc{}, patterns(t)); len(got) != 0 {
+	if got := detect(t, core.Segment{Text: "A plain paragraph about databases."}, Doc{}); len(got) != 0 {
 		t.Errorf("Detect on neutral text = %v, want none", got)
 	}
 }

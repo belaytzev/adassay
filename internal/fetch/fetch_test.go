@@ -61,12 +61,12 @@ func TestRedirectFromPublicPageToLoopbackIsRefused(t *testing.T) {
 			page := publicPage(t, direct, target)
 
 			// Leaves an idle connection to the service, which needs no dial to reuse.
-			if _, err := Get(target); err != nil {
+			if _, err := Get(t.Context(), target); err != nil {
 				t.Fatalf("direct loopback URL: %v", err)
 			}
 			before := hits.Load()
 
-			_, err := Get(page)
+			_, err := Get(t.Context(), page)
 			if err == nil {
 				t.Fatal("a redirect from a public page to loopback was followed")
 			}
@@ -88,7 +88,7 @@ func TestDirectLoopbackURLIsFetched(t *testing.T) {
 	cases := map[string]string{"by IP": byIP, "by name": byName, "redirect inside loopback": redirect.URL}
 	for name, target := range cases {
 		t.Run(name, func(t *testing.T) {
-			page, err := Get(target)
+			page, err := Get(t.Context(), target)
 			if err != nil {
 				t.Fatalf("Get(%q): %v", target, err)
 			}
@@ -104,7 +104,7 @@ func TestPublicFetchRefusesRedirectToLoopback(t *testing.T) {
 	for name, target := range map[string]string{"by IP": byIP, "by name": byName} {
 		t.Run(name, func(t *testing.T) {
 			transport := newTransport(refusePublic)
-			_, err := get(&http.Client{Transport: transport}, publicPage(t, transport, target))
+			_, err := get(t.Context(), &http.Client{Transport: transport}, publicPage(t, transport, target))
 			if err == nil || !strings.Contains(err.Error(), "private address") {
 				t.Errorf("err = %v, want the dialer refusal", err)
 			}
@@ -124,7 +124,7 @@ func TestPrivateAndNonHTTPTargetsAreRefused(t *testing.T) {
 	}
 	for name, target := range cases {
 		t.Run(name, func(t *testing.T) {
-			if _, err := Get(target); err == nil {
+			if _, err := Get(t.Context(), target); err == nil {
 				t.Fatalf("Get(%q) succeeded, want a refusal", target)
 			}
 		})
@@ -137,7 +137,7 @@ func TestRedirectToPrivateAddressIsRefused(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := Get(srv.URL)
+	_, err := Get(t.Context(), srv.URL)
 	if err == nil {
 		t.Fatal("a redirect into link-local space was followed")
 	}
@@ -154,7 +154,7 @@ func TestRequestLooksLikeABrowser(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if _, err := Get(srv.URL); err != nil {
+	if _, err := Get(t.Context(), srv.URL); err != nil {
 		t.Fatalf("Get: %v", err)
 	}
 	if ua := got.Get("User-Agent"); !strings.Contains(ua, "Mozilla/5.0") || !strings.Contains(ua, "Chrome/") {
@@ -193,7 +193,7 @@ func TestBlockIsDistinguishableFromOtherFailures(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			_, err := Get(srv.URL)
+			_, err := Get(t.Context(), srv.URL)
 			if err == nil {
 				t.Fatalf("Get returned no error on %d", c.code)
 			}
@@ -208,12 +208,28 @@ func TestEmptyPageIsNotABlock(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer srv.Close()
 
-	page, err := Get(srv.URL)
+	page, err := Get(t.Context(), srv.URL)
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
 	if len(page) != 0 {
 		t.Errorf("page = %q, want empty", page)
+	}
+}
+
+// The server never finishes the body, so only the context can end the read.
+func TestADoneContextEndsTheFetch(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("<html>"))
+		w.(http.Flusher).Flush()
+		cancel()
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	if _, err := Get(ctx, srv.URL); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
 	}
 }
 
@@ -259,10 +275,10 @@ func TestGetPublicRefusesLoopbackThatGetStillFetches(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if _, err := Get(srv.URL); err != nil {
+	if _, err := Get(t.Context(), srv.URL); err != nil {
 		t.Fatalf("Get: %v", err)
 	}
-	_, err := GetPublic(srv.URL)
+	_, err := GetPublic(t.Context(), srv.URL)
 	if err == nil {
 		t.Fatal("GetPublic fetched a loopback address")
 	}

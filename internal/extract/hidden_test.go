@@ -1,6 +1,7 @@
 package extract
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -240,7 +241,7 @@ func TestJoinersAreTypographyNotPayload(t *testing.T) {
 		t.Fatalf("ordinary joiners reported as a payload: %+v", found)
 	}
 
-	res, err := Extract([]byte(src), "", testL1(t))
+	res, err := Extract(context.Background(), []byte(src), "", testL1(t))
 	if err != nil {
 		t.Fatal(err)
 	}

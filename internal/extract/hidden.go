@@ -1,6 +1,7 @@
 package extract
 
 import (
+	"context"
 	"io"
 	"strconv"
 	"strings"
@@ -39,7 +40,7 @@ func Hidden(r io.Reader, cfg config.L1) ([]core.Finding, error) {
 		return nil, err
 	}
 	var out []core.Finding
-	walk(doc, cfg, &out)
+	walk(context.Background(), doc, cfg, &out)
 	return dedupe(out), nil
 }
 
@@ -56,7 +57,10 @@ func dedupe(in []core.Finding) []core.Finding {
 	return out
 }
 
-func walk(n *html.Node, cfg config.L1, out *[]core.Finding) {
+func walk(ctx context.Context, n *html.Node, cfg config.L1, out *[]core.Finding) {
+	if ctx.Err() != nil {
+		return
+	}
 	switch n.Type {
 	case html.CommentNode:
 		if s := collapse(n.Data); significant(s, KindComment, cfg) {
@@ -82,7 +86,7 @@ func walk(n *html.Node, cfg config.L1, out *[]core.Finding) {
 		*out = append(*out, longAttrs(n, cfg)...)
 	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		walk(c, cfg, out)
+		walk(ctx, c, cfg, out)
 	}
 }
 

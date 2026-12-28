@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -26,7 +27,7 @@ func getCase(t *testing.T, mux http.Handler, slug string) (*httptest.ResponseRec
 // The shop window has to keep showing all three verdicts. A rules change that
 // empties it fails here rather than in front of a visitor.
 func TestCases(t *testing.T) {
-	mux := testMux(t, func(string) ([]byte, error) {
+	mux := testMux(t, func(context.Context, string) ([]byte, error) {
 		t.Error("a saved case fetched the network")
 		return nil, nil
 	})

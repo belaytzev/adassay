@@ -1,6 +1,8 @@
 package pipeline
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -32,7 +34,7 @@ func TestJudgeDecidesGreyZone(t *testing.T) {
 	j := &fakeJudge{verdicts: map[string]core.Verdict{"s1": core.Drop}}
 	p := &Pipeline{Cfg: testConfig(t), Cache: cache, Judge: j, Log: quiet()}
 
-	res, err := p.Run(core.Result{
+	res, err := p.Run(context.Background(), core.Result{
 		Title:    "How to pick a grinder",
 		Domain:   "example.com",
 		Segments: []core.Segment{{ID: "s1", Text: greyText}, {ID: "s2", Text: plainText}},
@@ -110,6 +112,36 @@ func TestJudgeIsNotAskedWithoutGreyZone(t *testing.T) {
 
 	if j.calls != 0 {
 		t.Errorf("judge called %d times with nothing to judge", j.calls)
+	}
+}
+
+type cancellingCache struct {
+	*fakeCache
+	cancel context.CancelFunc
+}
+
+func (c cancellingCache) Upsert(rec store.Record) error {
+	c.cancel()
+	return c.fakeCache.Upsert(rec)
+}
+
+// The ad is stored after its rules ran, so the context ends past the last
+// check of the segment loop, with s1 already waiting for the judge.
+func TestACancelledRunDoesNotReachTheJudge(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	j := &fakeJudge{}
+	p := &Pipeline{Cfg: testConfig(t), Cache: cancellingCache{newCache(), cancel}, Judge: j, Log: quiet()}
+
+	_, err := p.Run(ctx, core.Result{Segments: []core.Segment{
+		{ID: "s1", Text: greyText},
+		{ID: "s2", Text: adText, Links: adLinks},
+	}})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	if j.calls != 0 {
+		t.Errorf("a cancelled run asked the judge about %v", j.seen)
 	}
 }
 

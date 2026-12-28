@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/hex"
 	"flag"
 	"fmt"
@@ -101,11 +102,11 @@ func targets(arg, cfgPath, dbPath string, client *share.Client) ([]string, error
 	if err != nil {
 		return nil, err
 	}
-	page, err := fetch.Get(arg)
+	page, err := fetch.Get(context.Background(), arg)
 	if err != nil {
 		return nil, err
 	}
-	res, err := extract.Extract(page, arg, cfg.L1)
+	res, err := extract.Extract(context.Background(), page, arg, cfg.L1)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +116,7 @@ func targets(arg, cfgPath, dbPath string, client *share.Client) ([]string, error
 	}
 	defer func() { _ = s.Close() }()
 
-	res, err = (&pipeline.Pipeline{Cfg: cfg, Cache: s, Shared: client, Judge: judge.New(cfg.Judge)}).Run(res)
+	res, err = (&pipeline.Pipeline{Cfg: cfg, Cache: s, Shared: client, Judge: judge.New(cfg.Judge)}).Run(context.Background(), res)
 	if err != nil {
 		return nil, err
 	}

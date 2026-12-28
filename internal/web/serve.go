@@ -2,16 +2,19 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -105,6 +108,36 @@ const (
 // unbounded burst is an out-of-memory kill rather than a slowdown.
 const maxInFlight = 4
 
+// slots holds the address of each running analysis: at most maxInFlight, and
+// one for each address.
+type slots struct {
+	mu   sync.Mutex
+	held map[string]bool
+}
+
+func newSlots() *slots { return &slots{held: map[string]bool{}} }
+
+// take answers with the code of the refusal, or "" once the slot is held.
+func (s *slots) take(ip string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.held[ip] {
+		return "rate_limited"
+	}
+	if len(s.held) >= maxInFlight {
+		return "busy"
+	}
+	s.held[ip] = true
+	return ""
+}
+
+func (s *slots) free(ip string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.held, ip)
+}
+
 // response is core.Result with room for a failure code. render.JSON cannot be
 // reused: it encodes core.Result, which has nowhere to put one.
 type response struct {
@@ -156,7 +189,7 @@ func goGet(next http.Handler) http.Handler {
 func newMux(a *Analyzer) http.Handler {
 	mux := http.NewServeMux()
 	lim, c, cases := newLimiter(), newCache(), newCases(a)
-	sem := make(chan struct{}, maxInFlight)
+	running := newSlots()
 	static := http.FileServerFS(siteRoot)
 	mux.HandleFunc("GET /{$}", serveRendered("index.html"))
 	for _, name := range assets {
@@ -168,7 +201,7 @@ func newMux(a *Analyzer) http.Handler {
 	}
 	mux.HandleFunc("GET /report", serveRendered("report.html"))
 	mux.HandleFunc("POST /api/analyze", func(w http.ResponseWriter, r *http.Request) {
-		handleAnalyze(w, r, a, lim, c, sem)
+		handleAnalyze(w, r, a, lim, c, running)
 	})
 	mux.HandleFunc("GET /api/case/{slug}", func(w http.ResponseWriter, r *http.Request) {
 		handleCase(w, r, cases)
@@ -179,8 +212,9 @@ func newMux(a *Analyzer) http.Handler {
 	return goGet(mux)
 }
 
-func handleAnalyze(w http.ResponseWriter, r *http.Request, a *Analyzer, lim *limiter, c *cache, sem chan struct{}) {
-	if !lim.allow(clientIP(r)) {
+func handleAnalyze(w http.ResponseWriter, r *http.Request, a *Analyzer, lim *limiter, c *cache, running *slots) {
+	ip := clientIP(r)
+	if !lim.allow(ip) {
 		// One token returns a second later; asking for a minute would be a lie.
 		w.Header().Set("Retry-After", "1")
 		write(w, core.Result{}, "rate_limited")
@@ -190,7 +224,10 @@ func handleAnalyze(w http.ResponseWriter, r *http.Request, a *Analyzer, lim *lim
 	var req struct {
 		URL string `json:"url"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody)).Decode(&req); err != nil {
+	// Read to the end rather than decoded from the stream: net/http cancels
+	// r.Context for a client that left only once the body has reached EOF.
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBody))
+	if err != nil || json.Unmarshal(body, &req) != nil {
 		write(w, core.Result{}, "invalid")
 		return
 	}
@@ -202,16 +239,21 @@ func handleAnalyze(w http.ResponseWriter, r *http.Request, a *Analyzer, lim *lim
 
 	// Taken after the cache lookup: a hit only re-renders an entry bounded by
 	// maxEntryBytes, which is not what the slot is guarding against.
-	select {
-	case sem <- struct{}{}:
-		defer func() { <-sem }()
-	default:
-		w.Header().Set("Retry-After", "1")
-		write(w, core.Result{}, "busy")
+	if refused := running.take(ip); refused != "" {
+		retry := time.Second
+		if refused == "rate_limited" {
+			// The analysis this address already runs may take all of its time.
+			retry = analyzeTimeout
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())))
+		write(w, core.Result{}, refused)
 		return
 	}
+	defer running.free(ip)
 
-	res, err := a.Analyze(req.URL)
+	ctx, cancel := context.WithTimeout(r.Context(), analyzeTimeout)
+	defer cancel()
+	res, err := a.Analyze(ctx, req.URL)
 	code := ""
 	if err != nil {
 		code = Code(err)
@@ -359,7 +401,8 @@ func Serve(addr string, cfg *config.Config) error {
 		Handler:           newMux(&Analyzer{Cfg: cfg}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		// Above fetch.Timeout (20s) plus pipeline time, with room to spare.
+		// Above analyzeTimeout (30s), with room for the article search that
+		// extract.Extract cannot interrupt.
 		WriteTimeout: 60 * time.Second,
 		IdleTimeout:  60 * time.Second,
 	}
