@@ -123,6 +123,9 @@ network.
 
 Point the agent at `fetch_clean` instead of a plain fetch tool. That is the whole integration.
 
+Like the CLI, it fetches a localhost URL you give it, but refuses private addresses and any
+redirect from an outside page to localhost.
+
 ---
 
 ## ✨ What it actually does

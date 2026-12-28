@@ -71,7 +71,8 @@ A vote overrides every layer at once, locally. Only vote on the user's say-so.
   runs no browser, on purpose.
 - Undeclared native advertising, a paragraph that sells with no link, price or disclosure, is
   not caught. Keep your own judgement on.
-- Private and link-local addresses are refused. Localhost works.
+- Private and link-local addresses are refused. A localhost URL works when you give it
+  directly; a redirect to localhost from an outside page is refused.
 - English and Russian pages only; other languages pass through with little filtering.
 - `--no-share` stops verdicts being sent to the shared database; with `ADASSAY_SHARE_URL`
   unset nothing is sent at all. Page text never leaves the machine either way.
