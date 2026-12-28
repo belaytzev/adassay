@@ -18,11 +18,16 @@ func (publicConn) RemoteAddr() net.Addr {
 	return &net.TCPAddr{IP: net.IPv4(93, 184, 216, 34), Port: 80}
 }
 
-// publicPage makes transport serve the returned URL as a server outside the
-// machine would, with a redirect to target. Other hosts are dialled as before.
 func publicPage(t *testing.T, transport *http.Transport, target string) string {
 	t.Helper()
-	srv := httptest.NewServer(http.RedirectHandler(target, http.StatusFound))
+	return publicSite(t, transport, http.RedirectHandler(target, http.StatusFound))
+}
+
+// publicSite makes transport serve the returned URL from handler as a server
+// outside the machine would. Other hosts are dialled as before.
+func publicSite(t *testing.T, transport *http.Transport, handler http.Handler) string {
+	t.Helper()
+	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 
 	dial := transport.DialContext
@@ -96,6 +101,42 @@ func TestDirectLoopbackURLIsFetched(t *testing.T) {
 				t.Errorf("page = %q, want the local page", page)
 			}
 		})
+	}
+}
+
+func TestLinkedFetchRefusesLoopback(t *testing.T) {
+	byIP, byName, hits := localService(t)
+	for name, target := range map[string]string{"by IP": byIP, "by name": byName} {
+		t.Run(name, func(t *testing.T) {
+			// Leaves an idle connection to the service, which needs no dial to reuse.
+			if _, err := Get(t.Context(), target); err != nil {
+				t.Fatalf("direct loopback URL: %v", err)
+			}
+			before := hits.Load()
+
+			for from, link := range map[string]string{"link": target, "redirect": publicPage(t, redirected, target)} {
+				_, err := GetLinked(t.Context(), link)
+				if err == nil || !strings.Contains(err.Error(), "private address") {
+					t.Errorf("%s: err = %v, want the dialer refusal", from, err)
+				}
+			}
+			if got := hits.Load(); got != before {
+				t.Errorf("the local service was reached %d times", got-before)
+			}
+		})
+	}
+}
+
+func TestLinkedFetchReadsAPublicPage(t *testing.T) {
+	link := publicSite(t, redirected, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("article"))
+	}))
+	page, err := GetLinked(t.Context(), link)
+	if err != nil {
+		t.Fatalf("GetLinked: %v", err)
+	}
+	if string(page) != "article" {
+		t.Errorf("page = %q, want the article", page)
 	}
 }
 

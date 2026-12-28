@@ -2,9 +2,17 @@ package main
 
 import (
 	"encoding/xml"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"adassay.com/internal/share"
 )
 
 func TestAtomEntryTakesTheArticleNotTheComments(t *testing.T) {
@@ -59,5 +67,71 @@ func TestSeedRefusesANonPositiveLimit(t *testing.T) {
 	err := seed([]string{"--urls", "/dev/null", "--limit", "-1"}, &out)
 	if err == nil || !strings.Contains(err.Error(), "--limit") {
 		t.Errorf("err = %v, want a flag error: a negative limit reaches targets[:-1] and panics", err)
+	}
+}
+
+func TestSeedRefusesLoopbackLinksFromAFeed(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv(share.EnvOptOut, "")
+	t.Setenv(share.EnvInstall, "install")
+	t.Setenv(share.EnvSecret, "secret")
+	api := httptest.NewServer(http.NotFoundHandler())
+	defer api.Close()
+	t.Setenv(share.EnvEndpoint, api.URL)
+
+	var service, listed atomic.Int32
+	page := func(hits *atomic.Int32) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			fmt.Fprint(w, cleanPage)
+		}
+	}
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	byName := strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)
+	mux.HandleFunc("/service", page(&service))
+	mux.HandleFunc("/listed", page(&listed))
+	mux.HandleFunc("/feed", func(w http.ResponseWriter, r *http.Request) {
+		now := time.Now().Format(time.RFC1123Z)
+		fmt.Fprint(w, "<rss><channel>")
+		// The URL list names /listed too, and that keeps it allowed.
+		for _, link := range []string{srv.URL + "/service", byName + "/service", srv.URL + "/listed"} {
+			fmt.Fprintf(w, "<item><link>%s</link><pubDate>%s</pubDate></item>", link, now)
+		}
+		fmt.Fprint(w, "</channel></rss>")
+	})
+
+	dir := t.TempDir()
+	file := func(name string, lines ...string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	var out strings.Builder
+	err := seed(offline(
+		"--feeds", file("feeds.txt", byName+"/feed"),
+		"--urls", file("urls.txt", srv.URL+"/listed", byName+"/listed"),
+		"--db", filepath.Join(dir, "seed.db"),
+		"--pause", "0",
+	), &out)
+	if err != nil {
+		t.Fatalf("seed: %v\n%s", err, out.String())
+	}
+	if got := service.Load(); got != 0 {
+		t.Errorf("links from the feed reached the local service %d times", got)
+	}
+	if got := listed.Load(); got != 2 {
+		t.Errorf("pages from the URL list were read %d times, want 2", got)
+	}
+	if got := strings.Count(out.String(), "refusing to fetch a private address"); got != 2 {
+		t.Errorf("%d refusals reported, want 2:\n%s", got, out.String())
+	}
+	if !strings.Contains(out.String(), "seed: 2 visited, 2 failed") {
+		t.Errorf("a refused link must not stop the run:\n%s", out.String())
 	}
 }
