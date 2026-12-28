@@ -21,7 +21,7 @@ func page(body string) []byte {
 		body + strings.Repeat(filler, 5) + `</article></body></html>`)
 }
 
-func testCfg(t *testing.T) config.L1 {
+func testCfg(t testing.TB) config.L1 {
 	t.Helper()
 	cfg, err := config.Load("")
 	if err != nil {
@@ -201,7 +201,7 @@ func TestRawScanKeysLinksByBlockText(t *testing.T) {
 	if visible == 0 {
 		t.Fatal("visible text not counted")
 	}
-	got := idx["Acme Widget"]
+	got := idx["Acme Widget"].links
 	if len(got) != 2 {
 		t.Fatalf("links for %q = %+v, want the list anchor and the sponsored one", "Acme Widget", got)
 	}
