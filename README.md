@@ -243,7 +243,10 @@ Two more deserve a note. Brand density only fires when another signal already fi
 otherwise it flagged every article that repeats a technical term, and "Kubernetes" in a
 Kubernetes tutorial looked exactly like a product being pushed. And links are read from the
 **raw** DOM, because readability prunes blocks by link density, which is a fair description
-of advertising: the markup L2 depends on was being deleted before L2 ran.
+of advertising: the markup L2 depends on was being deleted before L2 ran. Blocks that
+readability kept and that have the same text share one link list from the raw DOM. That list
+takes at most 64 links. When the text has more, each block that has links of its own keeps those
+instead.
 
 **L3 — domain reputation.** How often hidden text turned up on this domain, decayed over
 time. It nudges scores; it never decides alone.
@@ -390,6 +393,7 @@ Features are fixed in code: `rel_sponsored`, `promo_code`, `affiliate_link`, `di
 `brand_density`, `cta_urgency`, `shop_button`. A missing weight fails to load rather than counting
 as zero. `shop_button` weighs nothing on its own: an affiliate link whose text is only retailer
 names, call-to-action words and prices (`View Deal`, `$129 at Amazon`) is dropped by a shortcut.
+A paragraph above 200 characters never counts as a button.
 
 ```yaml
 l2:
