@@ -85,6 +85,9 @@ func (p *Pipeline) Run(ctx context.Context, res core.Result) (core.Result, error
 			grey = append(grey, i)
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
 	p.ask(res, grey)
 	return res, nil
 }

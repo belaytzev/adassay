@@ -480,7 +480,7 @@ holds memory, and a per-address limit does not bound how many addresses there ar
 
 An analysis has 30 seconds in all: 20 for the fetch, as in the CLI, and 10 for the work after it,
 which the CLI does not limit. Past either it is answered as a page that could not be read. A
-client that disconnects ends its analysis.
+client that disconnects ends its analysis. Either way, a step already running may finish first.
 
 To host it:
 
@@ -499,8 +499,8 @@ deliberately. A single image would tie the two together, so a change of wording 
 database. Both binaries link sqlite either way, since the pipeline depends on the record type, so
 splitting them saves about a megabyte and that is not the reason for it.
 
-Run one replica. The rate limiter and the result cache both live in the process, so a second pod
-doubles the allowance and halves the cache hit rate. The image is stateless and needs no
+Run one replica. The rate limiter, the count of running analyses and the result cache all live in
+the process, so a second pod doubles both allowances and halves the cache hit rate. The image is stateless and needs no
 volume; a Deployment with a readiness probe on `/healthz` is the whole manifest.
 
 </details>
